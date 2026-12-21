@@ -1,8 +1,7 @@
-import os
-import shutil
-from pathlib import Path
 from typing import Any
+
 from pydantic import BaseModel, Field
+
 from previs.agents.state import AgentRunState, utc_now_iso
 from previs.flow_adapters.registry import resolve_persistence_adapter
 
@@ -61,19 +60,24 @@ async def build_agent_replay(run_id: str) -> AgentReplayReport | None:
 
 
 async def reset_agent_run(run_id: str) -> dict[str, Any]:
+    """Reset a run: agent state, scenes, reviews, animatic and on-disk artefacts."""
+
+    from previs.agents.run_control import reset_run_artifacts
+
     store = resolve_persistence_adapter()
     await store.delete_record(namespace="agent_runs", record_id=run_id)
-    # Clear every scene record in vault:<run_id> (SC_001..SC_N)
-    scenes = await store.list_records(namespace=f"vault:{run_id}") or []
-    for sc in scenes:
-        if isinstance(sc, dict) and sc.get("scene_id"):
-            await store.delete_record(namespace=f"vault:{run_id}", record_id=str(sc["scene_id"]))
+    scenes = await store.list_records_with_ids(namespace=f"vault:{run_id}")
+    for record_id, _doc in scenes:
+        await store.delete_record(namespace=f"vault:{run_id}", record_id=record_id)
     await store.delete_record(namespace=f"animatic:{run_id}", record_id=f"animatic_{run_id}")
-    await store.delete_record(namespace=f"frame_reviews:{run_id}", record_id="rev_test_1")
-
-    base = Path(os.getenv("LOCAL_DATA_DIR") or ".previs_state")
-    art_dir = base / run_id
-    if art_dir.exists():
-        shutil.rmtree(art_dir, ignore_errors=True)
-
-    return {"run_id": run_id, "reset": True, "cleared_scenes": len(scenes)}
+    reviews = await store.list_records_with_ids(namespace=f"frame_reviews:{run_id}")
+    for record_id, _rec in reviews:
+        await store.delete_record(namespace=f"frame_reviews:{run_id}", record_id=record_id)
+    disk = reset_run_artifacts(run_id)
+    return {
+        "run_id": run_id,
+        "reset": True,
+        "cleared_scenes": len(scenes),
+        "cleared_reviews": len(reviews),
+        "disk": disk,
+    }

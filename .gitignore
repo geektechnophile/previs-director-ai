@@ -11,3 +11,4 @@ previs_core_only.txt
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.previs_demo/

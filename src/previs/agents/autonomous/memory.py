@@ -9,7 +9,11 @@ from typing import Any
 class AgentMemory:
     """Two-tier memory: in-memory working state + persistent JSON episodic log."""
 
-    def __init__(self, run_id: str, base_dir: str = "/tmp/previs_data") -> None:
+    def __init__(self, run_id: str, base_dir: str | None = None) -> None:
+        if base_dir is None:
+            from previs.config.runtime_paths import get_runtime_paths
+
+            base_dir = str(get_runtime_paths().root)
         self.run_id = run_id
         self.working: dict[str, Any] = {}
         self.store_path = Path(base_dir) / run_id / "autonomous" / "episodic_memory.json"

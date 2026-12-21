@@ -952,11 +952,99 @@ def _sys_metrics_loop():
             "vram_total_gb": round(vram_total_gb, 1),
         })
 
-import threading as _threading
-_metrics_thread = _threading.Thread(target=_sys_metrics_loop, daemon=True)
-_metrics_thread.start()
+
+
+def _collect_sys_metrics_once() -> dict:
+    """One-shot system metrics sample (CPU sampled over ~0.15s)."""
+
+    import json as _json, os as _os, shutil as _shutil, subprocess as _sp, time as _time, urllib.request as _req
+
+    def _read_cpu():
+        with open("/proc/stat", "r", encoding="utf-8") as f:
+            parts = [float(x) for x in f.readline().split()[1:]]
+        return parts[3], sum(parts)
+
+    cpu_pct = 0.0
+    try:
+        prev_idle, prev_total = _read_cpu()
+        _time.sleep(0.15)
+        cur_idle, cur_total = _read_cpu()
+        dt = cur_total - prev_total
+        if dt > 0:
+            cpu_pct = max(0.0, min(100.0, (1.0 - (cur_idle - prev_idle) / dt) * 100.0))
+    except Exception:
+        pass
+
+    ram_pct = ram_used_gb = ram_total_gb = 0.0
+    try:
+        mem = {}
+        with open("/proc/meminfo", "r", encoding="utf-8") as f:
+            for line in f:
+                k, v = line.split(":", 1)
+                mem[k.strip()] = float(v.strip().split()[0])
+        total_kb = mem.get("MemTotal", 1.0)
+        avail_kb = mem.get("MemAvailable", mem.get("MemFree", 0.0))
+        used_kb = max(0.0, total_kb - avail_kb)
+        ram_total_gb = total_kb / (1024 * 1024)
+        ram_used_gb = used_kb / (1024 * 1024)
+        ram_pct = (used_kb / total_kb) * 100.0
+    except Exception:
+        pass
+
+    gpu_pct = vram_pct = vram_used_gb = vram_total_gb = 0.0
+    got_gpu = False
+    if _shutil.which("nvidia-smi"):
+        try:
+            out = _sp.check_output(
+                ["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"],
+                stderr=_sp.DEVNULL,
+                timeout=2.0,
+            ).decode().strip()
+            if out:
+                u, mu, mt = [float(x.strip()) for x in out.splitlines()[0].split(",")]
+                gpu_pct = u
+                vram_used_gb = mu / 1024.0
+                vram_total_gb = mt / 1024.0
+                vram_pct = (mu / mt * 100.0) if mt > 0 else 0.0
+                got_gpu = True
+        except Exception:
+            pass
+    if not got_gpu:
+        base = _os.getenv("COMFYUI_URL", "").rstrip("/")
+        if base:
+            try:
+                with _req.urlopen(f"{base}/system_stats", timeout=2.0) as r:
+                    data = _json.loads(r.read().decode())
+                devs = data.get("devices") or []
+                if devs:
+                    d = devs[0]
+                    vt = float(d.get("vram_total") or 1.0)
+                    vf = float(d.get("vram_free") or 0.0)
+                    vu = max(0.0, vt - vf)
+                    vram_total_gb = vt / (1024**3)
+                    vram_used_gb = vu / (1024**3)
+                    vram_pct = (vu / vt) * 100.0
+                    gpu_pct = vram_pct
+            except Exception:
+                pass
+
+    result = {
+        "cpu_pct": round(cpu_pct, 1),
+        "ram_pct": round(ram_pct, 1),
+        "ram_used_gb": round(ram_used_gb, 1),
+        "ram_total_gb": round(ram_total_gb, 1),
+        "gpu_pct": round(gpu_pct, 1),
+        "vram_pct": round(vram_pct, 1),
+        "vram_used_gb": round(vram_used_gb, 1),
+        "vram_total_gb": round(vram_total_gb, 1),
+    }
+    _LATEST_SYS_METRICS.update(result)
+    return dict(result)
+
 
 @router.get("/studio/sys-metrics")
 async def get_sys_metrics():
-    """Return latest background-sampled CPU/RAM/GPU/VRAM metrics immediately without blocking."""
-    return dict(_LATEST_SYS_METRICS)
+    """Sample CPU/RAM/GPU/VRAM on demand (no import-time background thread)."""
+    import asyncio as _asyncio
+
+    return await _asyncio.to_thread(_collect_sys_metrics_once)

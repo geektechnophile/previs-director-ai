@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 from pydantic import BaseModel, Field
 
-from previs.domain.models.evidence import EvidenceSource, TrackedProperty, ValidationReport
+from previs.domain.models.evidence import EvidenceSource, PropertyConflict, TrackedProperty, ValidationReport
 
 AssetDomain = Literal["biological", "non_biological", "environmental", "fictional_conceptual", "other"]
 AssetStatus = Literal["draft", "placeholder", "generated", "awaiting_approval", "approved", "rejected", "failed"]
@@ -29,6 +29,10 @@ class AssetIdentity(BaseModel):
     scene_occurrences: list[SceneOccurrence] = Field(default_factory=list)
     fictional_deviations: list[str] = Field(default_factory=list)
     unknown_parameters: list[str] = Field(default_factory=list)
+    description: str = ""
+    source_spans: list[dict[str, Any]] = Field(default_factory=list)
+    confidence: float | None = None
+    mentions: int = 1
 
 
 class GeometrySpec(BaseModel):
@@ -41,6 +45,10 @@ class GeometrySpec(BaseModel):
     topology_report: dict[str, Any] = Field(default_factory=dict)
     bounds: dict[str, list[float]] | None = None
     view_reconstruction_manifest: list[dict[str, Any]] = Field(default_factory=list)
+    # "reconstructed" (image-to-3D/CAD), "proxy_box" (labelled bounding box,
+    # NOT a reconstruction), or "none" (no geometry yet).
+    mode: Literal["reconstructed", "proxy_box", "cad", "none"] = "none"
+    source_image_uris: list[str] = Field(default_factory=list)
 
 
 class ComponentNode(BaseModel):
@@ -108,6 +116,8 @@ class UniversalAsset(BaseModel):
     simulation: SimulationSpec = Field(default_factory=SimulationSpec)
     artefacts: list[ArtefactRecord] = Field(default_factory=list)
     validation_reports: list[ValidationReport] = Field(default_factory=list)
+    conflicts: list[PropertyConflict] = Field(default_factory=list)
+    revision_history: list[dict[str, Any]] = Field(default_factory=list)
     status: AssetStatus = "draft"
     revision: int = 1
     reviewer_note: str | None = None
@@ -117,16 +127,22 @@ class UniversalAsset(BaseModel):
         imgs = [a for a in self.artefacts if a.kind == "image"]
         return imgs[-1] if imgs else None
 
-    def gate_summary(self) -> dict[str, bool]:
+    def gate_summary(self, stage: str | None = None) -> dict[str, bool]:
         summary: dict[str, bool] = {}
         for r in self.validation_reports:
-            summary[r.gate] = summary.get(r.gate, True) and r.passed
+            if stage is not None and getattr(r, "stage", None) != stage:
+                continue
+            summary[r.gate] = summary.get(r.gate, True) and (r.passed or r.waived)
         return summary
 
 
 class AssetBible(BaseModel):
     run_id: str
     project_id: str
+    screenplay_sha256: str = ""
+    waivers: list[dict[str, Any]] = Field(default_factory=list)
+    extractor_models: list[str] = Field(default_factory=list)
+    entity_resolution: dict[str, Any] = Field(default_factory=dict)
     image_style: str = "storyboard"
     phase_status: Literal["draft", "awaiting_asset_approval", "approved", "blocked"] = "draft"
     assets: list[UniversalAsset] = Field(default_factory=list)

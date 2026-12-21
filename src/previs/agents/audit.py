@@ -26,7 +26,9 @@ class AgentAuditReport(BaseModel):
 
 
 def _audit_path(run_id: str) -> Path:
-    d = Path(settings.data_dir) / run_id
+    from previs.services.artifact_store import resolve_contained_path
+
+    d = resolve_contained_path(run_id)
     d.mkdir(parents=True, exist_ok=True)
     return d / "audit_log.json"
 

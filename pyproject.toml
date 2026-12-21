@@ -3,32 +3,54 @@ requires = ["setuptools>=68.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "previs-mvp"
-version = "0.2.0"
-description = "Decoupled event-driven pre-visualization pipeline with pluggable model, flow, persistence, messaging, and infra adapters"
-requires-python = ">=3.12"
+name = "previs-director-ai"
+version = "0.3.0"
+description = "Local-first film previs director: screenplay parsing, asset bible, storyboard frames, continuity gates, and verifiable animatic export (prototype profile)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
 dependencies = [
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.30.0",
     "pydantic>=2.7.0",
     "pydantic-settings>=2.3.0",
+    "pillow>=10.3.0",
+]
+
+[project.optional-dependencies]
+# Development / test tooling
+dev = [
+    "pytest>=8.2.0",
+    "pytest-asyncio>=0.23.0",
+    "httpx>=0.27.0",
+]
+# Proxy-box geometry + static physics checks (trimesh). Without this extra the
+# geometry capability reports unavailable and approval gates fail honestly.
+geometry = [
+    "trimesh>=4.0.0",
+    "numpy>=1.26",
+]
+# Playable MP4 animatic encoding when no system ffmpeg is present.
+export = [
+    "imageio-ffmpeg>=0.5.0",
+]
+# Optional parametric CAD STEP generation (otherwise a JSON spec is written).
+cad = [
+    "cadquery>=2.4.0",
+]
+# Optional Redis backend preference (runtime_backends); never required.
+redis = [
+    "redis>=5.0.0",
+]
+# Legacy optional Postgres profile (not the canonical prototype store).
+postgres = [
     "sqlalchemy>=2.0.30",
     "asyncpg>=0.29.0",
     "psycopg[binary]>=3.1.18",
     "alembic>=1.13.0",
-    "aiokafka>=0.11.0",
-    "pillow>=10.3.0",
-    "google-genai>=0.3.0",
 ]
-
-[project.optional-dependencies]
-aws = ["boto3>=1.34.0", "botocore>=1.34.0"]
-azure = ["azure-storage-blob>=12.20.0", "azure-identity>=1.17.0"]
-dev = [
-    "pytest>=8.2.0",
-    "pytest-asyncio>=0.23.0",
-    "aiosqlite>=0.20.0",
-    "httpx>=0.27.0",
+all = [
+    "previs-director-ai[dev,geometry,export,redis]",
 ]
 
 [tool.setuptools.packages.find]

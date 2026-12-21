@@ -11,6 +11,7 @@ class AgentAction(BaseModel):
     tool_name: str
     arguments: dict[str, Any] = Field(default_factory=dict)
     rationale: str = ""
+    agent: str = ""
 
 
 class AgentDecision(BaseModel):
@@ -18,6 +19,8 @@ class AgentDecision(BaseModel):
     action: AgentAction | None = None
     reason: str = ""
     confidence: float = 0.8
+    planner_source: Literal["deterministic", "llm", "deterministic_fallback"] = "deterministic"
+    fallback_reason: str | None = None
 
 
 class AgentStepRecord(BaseModel):
@@ -38,6 +41,7 @@ class AgentRunState(BaseModel):
     status: Literal[
         "initialized",
         "running",
+        "paused",
         "completed",
         "escalated",
         "budget_exhausted",
@@ -53,6 +57,7 @@ class AgentRunState(BaseModel):
     scenes_count: int = 0
     frames_count: int = 0
     rejected_frames: list[dict[str, Any]] = Field(default_factory=list)
+    flagged_frames: list[dict[str, Any]] = Field(default_factory=list)
     unlocked_continuity_scenes: list[str] = Field(default_factory=list)
     animatic_ready: bool = False
     last_error: str | None = None
@@ -66,4 +71,6 @@ class AgentStepResult(BaseModel):
     final_status: str
     spent_budget_usd: float
     animatic_ready: bool
+    manifest_ready: bool = False
+    animatic_media_ready: bool = False
     state: AgentRunState

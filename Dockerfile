@@ -2,25 +2,32 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app/src
+    PYTHONPATH=/app/src \
+    PREVIS_DATA_DIR=/data/previs
 
 WORKDIR /app
 
+# ffmpeg is required for playable MP4 animatic export (media_ready stays
+# honestly false without it); curl backs the container HEALTHCHECK.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
-    libpq-dev \
-    gcc \
+    ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
-COPY pyproject.toml requirements.txt* ./
-RUN pip install --no-cache-dir --upgrade pip && \
-    if [ -f requirements.txt ]; then pip install --no-cache-dir -r requirements.txt; fi && \
-    pip install --no-cache-dir fastapi uvicorn pydantic pydantic-settings httpx pytest pytest-asyncio psycopg[binary] redis
-
+COPY pyproject.toml README.md ./
 COPY src ./src
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir ".[geometry,export]"
+
 COPY scripts ./scripts
 COPY tests ./tests
 
+RUN mkdir -p /data/previs && useradd --create-home appuser && chown -R appuser:appuser /data /app
+USER appuser
+
 EXPOSE 8000
+
+HEALTHCHECK --interval=15s --timeout=5s --retries=5 --start-period=10s \
+    CMD curl -fsS http://localhost:8000/healthz || exit 1
 
 CMD ["uvicorn", "previs.api.app:app", "--host", "0.0.0.0", "--port", "8000"]

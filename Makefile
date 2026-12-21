@@ -1,51 +1,31 @@
 PYTHON ?= python3
 PYTEST ?= pytest
 
-.PHONY: help up down test lint bootstrap verify-infra profiles smoke clean ci-local cli
+.PHONY: help test lint demo verify-claims up down
 
 help:
 	@echo "Available targets:"
-	@echo "  make up           - Start Docker Compose stack and run bootstrap/checks"
-	@echo "  make down         - Stop Docker Compose services"
-	@echo "  make lint         - Run AST syntax check across Python files"
-	@echo "  make test         - Run pytest suite"
-	@echo "  make bootstrap    - Run adapter bootstrap check"
-	@echo "  make verify-infra - Run infrastructure and adapter connectivity probe"
-	@echo "  make profiles     - Inspect local/aws/oci/azure adapter profiles"
-	@echo "  make smoke        - Run end-to-end smoke script"
-	@echo "  make clean        - Clean local runtime and temporary test state directories"
-	@echo "  make ci-local     - Run lint, health check, smoke test, pytest, and cleanup"
-	@echo "  make cli          - Run CLI pipeline (pass SCRIPT_FILE=... or SCRIPT_TEXT=...)"
-
-up:
-	$(PYTHON) scripts/run_local_stack.py
-
-down:
-	docker compose down
-
-lint:
-	$(PYTHON) scripts/lint_and_verify.py
+	@echo "  make test           - Run pytest suite"
+	@echo "  make lint           - Compile-check all Python sources"
+	@echo "  make demo           - One-command placeholder-profile demo run (screenplay -> MP4/bundle when ffmpeg present)"
+	@echo "  make verify-claims  - Verify README/capability-matrix claims against the capability registry"
+	@echo "  make up             - Start the single-service Docker Compose studio"
+	@echo "  make down           - Stop Docker Compose services"
 
 test:
 	$(PYTEST) -q
 
-bootstrap:
-	$(PYTHON) scripts/bootstrap_adapters.py
+lint:
+	$(PYTHON) -m compileall -q src tests scripts
 
-verify-infra:
-	$(PYTHON) scripts/verify_infra.py
+demo:
+	$(PYTHON) scripts/demo.py
 
-profiles:
-	$(PYTHON) scripts/check_adapter_profiles.py
+verify-claims:
+	$(PYTHON) scripts/verify_claims.py
 
-smoke:
-	$(PYTHON) scripts/smoke_all.py
+up:
+	docker compose up --build
 
-clean:
-	$(PYTHON) scripts/clean_local_state.py
-
-ci-local:
-	$(PYTHON) scripts/lint_and_verify.py && $(PYTHON) scripts/check_repo_health.py && $(PYTHON) scripts/smoke_all.py && $(PYTEST) -q && $(PYTHON) scripts/clean_local_state.py
-
-cli:
-	$(PYTHON) scripts/run_pipeline_cli.py --script-text "$(SCRIPT_TEXT)"
+down:
+	docker compose down

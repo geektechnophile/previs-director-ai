@@ -1,10 +1,10 @@
 services:
   postgres:
-    image: pgvector/pgvector:pg15
+    image: postgres:15-alpine
     container_name: previs-postgres
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-previs}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-previs}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in your environment}
       POSTGRES_DB: ${POSTGRES_DB:-previs}
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
@@ -22,7 +22,7 @@ services:
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in your environment}
     ports:
       - "${MINIO_API_PORT:-9000}:9000"
       - "${MINIO_CONSOLE_PORT:-9001}:9001"
@@ -50,23 +50,13 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: previs-agent-api
-    depends_on:
-      postgres:
-        condition: service_healthy
-      minio:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
     environment:
       PYTHONPATH: /app/src
-      LOCAL_DATA_DIR: /data/previs
-      PERSISTENCE_ADAPTER: ${PERSISTENCE_ADAPTER:-postgres}
-      DATABASE_URL: postgresql://${POSTGRES_USER:-previs}:${POSTGRES_PASSWORD:-previs}@postgres:5432/${POSTGRES_DB:-previs}
-      MINIO_ENDPOINT: http://minio:9000
-      MINIO_BUCKET: ${MINIO_BUCKET:-previs-artifacts}
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
-      REDIS_URL: redis://redis:6379/0
+      PREVIS_DATA_DIR: /data/previs
+      # Canonical prototype profile: SQLite. Postgres/MinIO/Redis services
+      # above are optional infrastructure for future profiles, not required
+      # by the default API (see docs/capability-matrix.md).
+      PERSISTENCE_ADAPTER: ${PERSISTENCE_ADAPTER:-sqlite}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
     ports:
       - "${API_PORT:-8000}:8000"

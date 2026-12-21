@@ -45,7 +45,9 @@ class AssetExtractorAgent:
         for a in assets:
             researcher.flag_unknowns(a)
             enrich_domain_spec(a)
-            run_all_validation_gates(a)
+            # Extraction is draft stage: estimates/unknowns are allowed but
+            # recorded; approval is a separate human decision.
+            run_all_validation_gates(a, stage="draft")
         bible = AssetBible(
             run_id=run_id,
             project_id=project_id,
@@ -77,16 +79,60 @@ def _compile_asset_prompt(asset: UniversalAsset, image_style: str) -> str:
     return f"{tag}[STYLE:{image_style}] {asset.identity.canonical_name}{tweak}{mat_str}, {framing}, {style_desc}"
 
 
+ANGLE_VIEW_HINTS: dict[str, str] = {
+    "front": "front view, straight on, facing camera",
+    "back": "back view, rear elevation",
+    "left": "left side profile view",
+    "right": "right side profile view",
+    "top": "top-down view",
+    "bottom": "bottom view from below",
+    "detail": "close-up detail view",
+    "q34_fl": "three-quarter front-left view",
+    "q34_fr": "three-quarter front-right view",
+    "q34_rl": "three-quarter rear-left view",
+    "q34_rr": "three-quarter rear-right view",
+    "full_body": "full-body head-to-toe view",
+    "interior": "interior view",
+    "aerial": "aerial view from above",
+    "north": "view from the north side",
+    "south": "view from the south side",
+    "east": "view from the east side",
+    "west": "view from the west side",
+    "ground_level": "ground-level view",
+    "wall_north": "north wall elevation",
+    "wall_south": "south wall elevation",
+    "wall_east": "east wall elevation",
+    "wall_west": "west wall elevation",
+    "ceiling": "ceiling view looking up",
+    "floor": "floor plan view looking down",
+    "layout": "top-down layout plan",
+    "end_a": "view from end A",
+    "end_b": "view from end B",
+}
+
+
 def render_master_sheet(run_id: str, asset: UniversalAsset, image_style: str, model_name: str | None = None) -> UniversalAsset:
+    """Render versioned per-angle master sheets for one asset.
+
+    Each mandatory angle (see governance_schema) is rendered separately into
+    ``assets/{asset_id}/{angle}_rev{n}.png`` with full generation metadata
+    (seed/model/prompt/references) on the artefact record. A legacy flat
+    ``{asset_id}_rev{n}.png`` sheet (the front angle) is also written for
+    older consumers. Placeholder adapters produce explicitly labelled
+    placeholder cards; nothing is marked as a real render unless the
+    adapter performed one.
+    """
+
     validate_safe_id(run_id, "run_id")
     validate_safe_id(asset.identity.asset_id, "asset_id")
-    out_path = resolve_contained_path(run_id, "assets", f"{asset.identity.asset_id}_rev{asset.revision}.png")
+    from previs.agents.governance_schema import get_required_angles
+
     desc_parts = []
     if getattr(asset, "reviewer_note", None):
         desc_parts.append(str(asset.reviewer_note))
     if getattr(asset, "materials", None):
-        desc_parts.append(", ".join(str(m) for m in asset.materials))
-    prompt, negative_prompt = build_master_sheet_prompt(
+        desc_parts.append(", ".join(str(m.physical_material) for m in asset.materials))
+    base_prompt, negative_prompt = build_master_sheet_prompt(
         asset_name=asset.identity.canonical_name,
         domain=asset.identity.domain,
         category=asset.identity.category,
@@ -94,42 +140,90 @@ def render_master_sheet(run_id: str, asset: UniversalAsset, image_style: str, mo
         image_style=image_style,
     )
 
+    adapter = None
     try:
-        import inspect
         adapter = resolve_image_adapter()
-        render_kwargs = {
-            "out_path": out_path,
-            "scene_id": "ASSET",
-            "shot_id": asset.identity.asset_id,
-            "frame_id": asset.identity.asset_id,
-            "prompt": prompt,
-            "revision": asset.revision,
-            "model_name": model_name,
-        }
-        if "negative_prompt" in inspect.signature(adapter.render_to_png).parameters:
-            render_kwargs["negative_prompt"] = negative_prompt
-        meta = adapter.render_to_png(**render_kwargs)
-        is_ph = bool(meta.get("is_placeholder", False))
-        checksum = meta.get("checksum_sha256") or sha256_file(out_path)
-        asset.artefacts.append(
-            ArtefactRecord(
-                artefact_id=f"art_{asset.identity.asset_id}_rev{asset.revision}",
-                kind="image",
-                format="png",
-                uri=f"/runs/{run_id}/assets/artifacts/{out_path.name}",
-                checksum_sha256=checksum,
-                model_id=str(meta.get("model_id")),
-                adapter_name=str(meta.get("adapter")),
-                is_placeholder=is_ph,
-                revision=asset.revision,
-                generation_metadata=meta,
-            )
-        )
-        asset.status = "placeholder" if is_ph else "generated"
     except AdapterUnavailableError as exc:
         asset.status = "failed"
         asset.reviewer_note = f"Render failed: {exc}"
-    run_all_validation_gates(asset)
+        run_all_validation_gates(asset, stage="render", run_id=run_id)
+        asset.updated_at = datetime.now(timezone.utc).isoformat()
+        return asset
+
+    angles = get_required_angles(asset.identity.asset_id)
+    any_placeholder = False
+    failures: list[str] = []
+    for angle in angles:
+        hint = ANGLE_VIEW_HINTS.get(angle, f"{angle} view")
+        prompt = f"{base_prompt} Single view only: {hint}, no other angles, no grid, no collage."
+        out_dir = resolve_contained_path(run_id, "assets", asset.identity.asset_id)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_path = out_dir / f"{angle}_rev{asset.revision}.png"
+        try:
+            import inspect
+
+            render_kwargs = {
+                "out_path": out_path,
+                "scene_id": "ASSET",
+                "shot_id": asset.identity.asset_id,
+                "frame_id": f"{angle}_rev{asset.revision}",
+                "prompt": prompt,
+                "revision": asset.revision,
+                "model_name": model_name,
+            }
+            if "negative_prompt" in inspect.signature(adapter.render_to_png).parameters:
+                render_kwargs["negative_prompt"] = negative_prompt
+            meta = adapter.render_to_png(**render_kwargs)
+        except Exception as exc:  # per-angle failure must not abort the sheet silently
+            failures.append(f"{angle}: {exc}")
+            continue
+        is_ph = bool(meta.get("is_placeholder", False))
+        any_placeholder = any_placeholder or is_ph
+        checksum = meta.get("checksum_sha256") or sha256_file(out_path)
+        generation_metadata = {
+            **meta,
+            "prompt": prompt,
+            "negative_prompt": negative_prompt,
+            "image_style": image_style,
+            "asset_id": asset.identity.asset_id,
+            "view_name": angle,
+            "revision": asset.revision,
+            "reference_image_path": None,
+        }
+        asset.artefacts.append(
+            ArtefactRecord(
+                artefact_id=f"art_{asset.identity.asset_id}_{angle}_rev{asset.revision}",
+                kind="image",
+                format="png",
+                uri=f"/runs/{run_id}/assets/artifacts/{asset.identity.asset_id}/{out_path.name}",
+                checksum_sha256=checksum,
+                model_id=str(meta.get("model_id")) if meta.get("model_id") else None,
+                adapter_name=str(meta.get("adapter")) if meta.get("adapter") else None,
+                is_placeholder=is_ph,
+                seed=meta.get("seed"),
+                revision=asset.revision,
+                view_name=angle,
+                generation_metadata=generation_metadata,
+            )
+        )
+        if angle == angles[0]:
+            # Legacy flat sheet path for older consumers.
+            flat_path = resolve_contained_path(run_id, "assets", f"{asset.identity.asset_id}_rev{asset.revision}.png")
+            try:
+                flat_path.parent.mkdir(parents=True, exist_ok=True)
+                flat_path.write_bytes(out_path.read_bytes())
+            except OSError:
+                pass
+
+    if failures and len(failures) == len(angles):
+        asset.status = "failed"
+        asset.reviewer_note = f"Render failed for all angles: {failures}"
+    elif failures:
+        asset.status = "placeholder" if any_placeholder else "generated"
+        asset.reviewer_note = f"Partial master sheet; failed angles: {failures}"
+    else:
+        asset.status = "placeholder" if any_placeholder else "generated"
+    run_all_validation_gates(asset, stage="render", run_id=run_id)
     asset.updated_at = datetime.now(timezone.utc).isoformat()
     return asset
 

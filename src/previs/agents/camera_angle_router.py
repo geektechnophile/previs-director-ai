@@ -39,7 +39,7 @@ ANGLE_FALLBACKS: dict[str, list[str]] = {
 }
 
 ASSET_ID_RE = re.compile(
-    r"\b(?:CHAR|ANIM|PLNT|OBJ|PROP|VEH|BLDG|ROOM|LOC|ENV|MACH|INFRA|ENTI|ENVI)_\d{3}\b",
+    r"\b(?:AST_[A-Z0-9_]{2,40}|(?:CHAR|ANIM|PLNT|OBJ|PROP|VEH|BLDG|ROOM|LOC|ENV|MACH|INFRA|ENTI|ENVI)_\d{3})\b",
     re.IGNORECASE,
 )
 
@@ -105,7 +105,9 @@ def route_master_references(
     """Select exact angle PNGs (or a composite strip) for all visible assets in a Phase 2 shot."""
     desired_angle = classify_camera_angle(prompt_text)
     asset_ids = extract_visible_asset_ids(prompt_text)
-    assets_root = Path("/tmp/previs_data") / run_id / "assets"
+    from previs.services.artifact_store import resolve_contained_path
+
+    assets_root = resolve_contained_path(run_id, "assets")
 
     matched_angles: dict[str, str] = {}
     matched_paths: list[Path] = []
@@ -138,7 +140,7 @@ def route_master_references(
     if len(matched_paths) == 1:
         ref_path = str(matched_paths[0])
     elif len(matched_paths) >= 2:
-        strip_path = Path("/tmp/previs_data") / run_id / "ref_strips" / f"{shot_id}_{desired_angle}.png"
+        strip_path = resolve_contained_path(run_id, "ref_strips", f"{shot_id}_{desired_angle}.png")
         ref_path = str(_build_reference_strip(matched_paths[:3], strip_path))
 
     return {

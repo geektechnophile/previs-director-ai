@@ -17,7 +17,12 @@ _DOMAIN_DENSITY_KG_M3: dict[str, float] = {
 
 
 class SimulationAgent:
-    """Computes real rigid-body mass, center of mass, inertia, and static stability from a 3D mesh."""
+    """Static mass / centre-of-mass / stability checks from a mesh.
+
+    This is NOT a dynamic physics solver: density comes from a category
+    estimate unless a sourced material density is attached, and the only
+    simulation performed is Trimesh rigid-body statics on the mesh.
+    """
 
     def _estimate_density(self, asset: UniversalAsset) -> float:
         cat = asset.identity.category.lower()
@@ -78,6 +83,7 @@ class SimulationAgent:
         report: dict[str, Any] = {
             "stage": "physics_simulation",
             "executed": True,
+            "checks_only": True,
             "solver": "trimesh_rigid_body_static",
             "density_kg_m3": density,
             "volume_m3": round(volume_m3, 6),
@@ -98,6 +104,8 @@ class SimulationAgent:
         asset.simulation.validation_status = "passed" if report["stable_standing"] else "warning"
         asset.simulation.parameters = {
             **asset.simulation.parameters,
+            "density_source": "category_estimate",
+            "solver_kind": "static_checks_only",
             "volume_m3": report["volume_m3"],
             "weight_n": report["weight_n"],
             "center_of_mass_m": report["center_of_mass_m"],

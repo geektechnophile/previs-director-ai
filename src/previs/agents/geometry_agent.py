@@ -11,7 +11,12 @@ from previs.services.model_registry import model_registry
 
 
 class GeometryAgent:
-    """Generates watertight 3D proxy meshes via Trimesh, exports GLB/OBJ, and runs topology validation."""
+    """Generates explicit proxy-box meshes via Trimesh and validates topology.
+
+    The output is a bounding-volume proxy (``geometry.mode == "proxy_box"``),
+    NOT an image-to-3D reconstruction. Reconstruction requires the optional
+    image-to-3D service profile.
+    """
 
     def _extract_extents(self, asset: UniversalAsset) -> tuple[float, float, float]:
         dims = asset.geometry.dimensions or {}
@@ -53,6 +58,7 @@ class GeometryAgent:
             }
 
         extents = self._extract_extents(asset)
+        asset.geometry.mode = "proxy_box"
         mesh = trimesh.creation.box(extents=extents)
         try:
             mesh.fix_normals()
@@ -87,6 +93,7 @@ class GeometryAgent:
             "stage": "geometry_3d",
             "executed": True,
             "backend": "trimesh_procedural",
+            "geometry_mode": "proxy_box",
             "mesh_uri": str(out_glb) if out_glb else None,
             "obj_uri": str(out_obj) if out_obj else None,
             "checksum_sha256": checksum,

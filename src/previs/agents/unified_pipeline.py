@@ -35,7 +35,8 @@ def ensure_assets_extracted(run_id: str, project_id: str, screenplay_text: str, 
         GeometryAgent().run(asset, run_id=run_id)
         from previs.agents.simulation_agent import SimulationAgent
         SimulationAgent().run(asset)
-        run_all_validation_gates(asset)
+        # Draft-stage gates: estimates are recorded, not approval-blocking.
+        run_all_validation_gates(asset, stage="draft", run_id=run_id)
     save_bible(bible)
     return bible
 
@@ -47,13 +48,16 @@ def summarize_asset_gates(run_id: str) -> dict[str, Any]:
     failed_gates: list[dict[str, Any]] = []
     for a in bible.assets:
         for r in a.validation_reports:
-            if not r.passed:
-                failed_gates.append({"asset_id": a.identity.asset_id, "gate": r.gate, "defects": r.defects})
+            if not r.passed and not r.waived:
+                failed_gates.append(
+                    {"asset_id": a.identity.asset_id, "gate": r.gate, "stage": getattr(r, "stage", "approval"), "defects": r.defects}
+                )
     return {
         "present": True,
         "phase_status": bible.phase_status,
         "total_assets": len(bible.assets),
         "approved_count": sum(1 for a in bible.assets if a.status == "approved"),
+        "all_approved": bible.all_approved(),
         "failed_gates": failed_gates,
     }
 

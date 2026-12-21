@@ -1,22 +1,43 @@
+from __future__ import annotations
+
+import asyncio
 import time
 from pathlib import Path
 
-_PAUSE_DIR = Path("/tmp/previs_data/_pause_flags")
-_PAUSE_DIR.mkdir(parents=True, exist_ok=True)
+from previs.config.runtime_paths import get_runtime_paths
+from previs.services.artifact_store import validate_safe_id
+
+
+def _flag_path(run_id: str) -> Path:
+    validate_safe_id(run_id, "run_id")
+    paths = get_runtime_paths()
+    paths.pause_dir.mkdir(parents=True, exist_ok=True)
+    return paths.pause_dir / f"{run_id}.paused"
 
 
 def set_paused(run_id: str, paused: bool) -> None:
-    flag = _PAUSE_DIR / f"{run_id}.paused"
+    flag = _flag_path(run_id)
     if paused:
+        flag.parent.mkdir(parents=True, exist_ok=True)
         flag.write_text("1", encoding="utf-8")
     elif flag.exists():
         flag.unlink()
 
 
 def is_paused(run_id: str) -> bool:
-    return (_PAUSE_DIR / f"{run_id}.paused").exists()
+    validate_safe_id(run_id, "run_id")
+    return _flag_path(run_id).exists()
 
 
 def wait_if_paused(run_id: str, poll_sec: float = 0.5) -> None:
+    """Synchronous wait used by legacy sync generation loops."""
+
     while is_paused(run_id):
         time.sleep(poll_sec)
+
+
+async def wait_if_paused_async(run_id: str, poll_sec: float = 0.25) -> None:
+    """Async wait used by the controller loop; yields to the event loop."""
+
+    while is_paused(run_id):
+        await asyncio.sleep(poll_sec)

@@ -3,8 +3,15 @@ from __future__ import annotations
 import json
 import sys
 import urllib.request
+from pathlib import Path
 
-from previs.agents.audit import AgentAuditReport, load_agent_run_audit, record_agent_run_audit
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from previs.agents.audit import (
+    AgentAuditReport,
+    load_agent_run_audit,
+    record_agent_run_audit,
+)
 from previs.agents.redaction import redact_payload
 from previs.config.settings import settings
 from previs.flow_adapters.sqlite_store import ConflictError, SQLiteStateStore

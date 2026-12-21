@@ -17,6 +17,10 @@ class SQLiteStateStore:
     """Durable transactional key-value store with CAS versioning and leases."""
 
     def __init__(self, db_path: str | None = None) -> None:
+        if db_path is None and not settings.sqlite_db_path:
+            from previs.config.runtime_paths import get_runtime_paths
+
+            db_path = str(get_runtime_paths().db_path)
         self.db_path = Path(db_path or settings.sqlite_db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()

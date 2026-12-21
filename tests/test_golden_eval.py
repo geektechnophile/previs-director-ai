@@ -1,8 +1,8 @@
 import asyncio
-from pathlib import Path
+
 from previs.agents.controller import AgentController
 from previs.agents.replay import reset_agent_run
-from previs.agents.workers import ScreenplayParserWorker, VisualCriticWorker
+from previs.agents.workers import ScreenplayParserWorker
 
 
 def test_multi_scene_parser():

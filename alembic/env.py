@@ -3,7 +3,10 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 from previs.config.settings import settings
-from previs.db.session_and_models import Base
+try:
+    from previs.db.session_and_models import Base
+except Exception:  # optional Postgres profile not installed/configured
+    Base = None
 
 config = context.config
 
@@ -17,7 +20,7 @@ config.set_main_option("sqlalchemy.url", resolved_sync_url)
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-target_metadata = Base.metadata
+target_metadata = Base.metadata if Base is not None else None
 
 
 def run_migrations_offline() -> None:

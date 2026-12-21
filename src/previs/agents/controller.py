@@ -1,9 +1,13 @@
+from __future__ import annotations
+
+import asyncio
 import hashlib
 import json
-import os
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any
+
 from previs.agents.planner import default_dynamic_planner
 from previs.agents.state import (
     AgentDecision,
@@ -12,26 +16,34 @@ from previs.agents.state import (
     AgentStepResult,
     utc_now_iso,
 )
+from previs.agents.tool_registry import (
+    TOOL_COSTS_USD,
+    ToolValidationError,
+    compute_actual_tool_cost_usd,
+    validate_tool_call,
+)
 from previs.agents.workers import (
     ContinuityAuditorWorker,
     RenderRouterWorker,
     ScreenplayParserWorker,
     VisualCriticWorker,
+    evaluate_frame_critique,
 )
+from previs.api.pause_state import wait_if_paused_async
 from previs.config.settings import settings
 from previs.flow_adapters.registry import resolve_persistence_adapter
 from previs.messaging.bus import get_event_bus
+from previs.services.artifact_store import resolve_contained_path, validate_safe_id
 
 PlannerFn = Callable[[AgentRunState, dict[str, Any]], Awaitable[AgentDecision]]
 
-TOOL_COSTS_USD: dict[str, float] = {
-    "parse_screenplay": 0.002,
-    "inspect_run_state": 0.0,
-    "plan_scenes_and_shots": 0.004,
-    "generate_or_regen_frame": 0.015,
-    "lock_scene_continuity": 0.003,
-    "build_animatic_manifest": 0.005,
-}
+__all__ = [
+    "TOOL_COSTS_USD",
+    "AgentController",
+    "DynamicToolExecutor",
+    "compute_actual_tool_cost_usd",
+    "execute_with_retry_and_timeout",
+]
 
 
 def _fingerprint_state(state: AgentRunState) -> str:
@@ -39,16 +51,31 @@ def _fingerprint_state(state: AgentRunState) -> str:
         "scenes": state.scenes_count,
         "frames": state.frames_count,
         "rejected": len(state.rejected_frames),
+        "flagged": len(state.flagged_frames),
         "unlocked": sorted(state.unlocked_continuity_scenes),
         "animatic": state.animatic_ready,
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 
+async def execute_with_retry_and_timeout(coro_factory, timeout_s: float = 120.0, max_retries: int = 2, backoff_s: float = 1.5):
+    last_exc: Exception | None = None
+    for attempt in range(max_retries + 1):
+        try:
+            return await asyncio.wait_for(coro_factory(), timeout=timeout_s)
+        except Exception as exc:
+            last_exc = exc
+            if attempt >= max_retries:
+                raise
+            await asyncio.sleep(backoff_s * (2**attempt))
+    raise last_exc  # pragma: no cover
+
+
 class DynamicToolExecutor:
-    """Executes specialist workers against 3-tier persistence & artifact storage."""
+    """Executes specialist workers against the canonical SQLite store."""
 
     def __init__(self, run_id: str, project_id: str) -> None:
+        validate_safe_id(run_id, "run_id")
         self.run_id = run_id
         self.project_id = project_id
         self.parser = ScreenplayParserWorker()
@@ -56,69 +83,100 @@ class DynamicToolExecutor:
         self.critic = VisualCriticWorker()
         self.auditor = ContinuityAuditorWorker()
 
-    def _artifact_dir(self) -> Path:
-        base = Path(os.getenv("LOCAL_DATA_DIR") or settings.local_state_dir or ".previs_state")
-        return base / self.run_id
+    def _frames_dir(self) -> Path:
+        d = resolve_contained_path(self.run_id, "frames")
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def _run_dir(self) -> Path:
+        d = resolve_contained_path(self.run_id)
+        d.mkdir(parents=True, exist_ok=True)
+        return d
 
     async def execute(self, tool_name: str, arguments: dict[str, Any], state: AgentRunState) -> dict[str, Any]:
+        # Unknown tools and missing required arguments fail here (fail-closed),
+        # never silently degrade to a no-op.
+        validate_tool_call(tool_name, arguments)
         store = resolve_persistence_adapter()
         vault_ns = f"vault:{self.run_id}"
 
         if tool_name in {"parse_screenplay", "plan_scenes_and_shots"}:
-            from previs.agents.unified_pipeline import ensure_assets_extracted, summarize_asset_gates
-            ensure_assets_extracted(
-                self.run_id,
-                self.project_id,
-                str(arguments.get("screenplay_text") or ""),
-                str(arguments.get("image_style") or "storyboard"),
+            from previs.agents.unified_pipeline import (
+                ensure_assets_extracted,
+                summarize_asset_gates,
             )
-            gate_summary = summarize_asset_gates(self.run_id) or {}
-            phase_ok = (
-                gate_summary.get("all_approved", False)
-                or (
-                    gate_summary.get("present", False)
-                    and gate_summary.get("phase_status") == "approved"
-                    and gate_summary.get("total_assets", 0) == gate_summary.get("approved_count", 0)
-                    and getattr(settings, "require_3d_asset_gates", False) is False
-                )
-            )
-            if getattr(settings, "enforce_asset_gates", False) and not phase_ok:
-                raise RuntimeError(f'Asset governance gates failed for {self.run_id}: {gate_summary}')
 
             script = str(arguments.get("screenplay_text") or "")
-            default_frames = int(arguments.get("default_frame_count") or 2)
-            parsed_scenes = self.parser.parse(script, default_frame_count=default_frames)
+            style = str(arguments.get("image_style") or "storyboard")
+            # Asset extraction runs at draft-gate stage. Gate failures are
+            # reported, never a deadlock: approval blocking happens in the
+            # asset approval API, not during parsing.
+            await asyncio.to_thread(ensure_assets_extracted, self.run_id, self.project_id, script, style)
+            gate_summary = summarize_asset_gates(self.run_id) or {}
+
+            parsed_scenes = self.parser.parse(script, default_frame_count=int(arguments.get("default_frame_count") or 2))
+
+            # Link shots to asset IDs by name/alias mention (item 10).
+            from previs.agents.asset_bible import load_bible
+
+            bible = load_bible(self.run_id)
+            asset_refs: dict[str, str] = {}
+            if bible:
+                for asset in bible.assets:
+                    asset_refs[asset.identity.canonical_name.lower()] = asset.identity.asset_id
+                    for alias in asset.identity.aliases:
+                        asset_refs.setdefault(alias.lower(), asset.identity.asset_id)
 
             scene_ids: list[str] = []
             total_shots = 0
             for scene in parsed_scenes:
                 existing = await store.get_record(namespace=vault_ns, record_id=scene.scene_id) or {}
                 frames = list(existing.get("frames") or [])
+                shot_dicts: list[dict[str, Any]] = []
+                for shot in scene.shots:
+                    blob = f"{shot.action_text} {shot.dialogue_text}".lower()
+                    refs: list[str] = []
+                    if asset_refs:
+                        for name, asset_id in asset_refs.items():
+                            if name and name in blob and asset_id not in refs:
+                                refs.append(asset_id)
+                    shot.referenced_asset_ids = refs
+                    shot_dicts.append(shot.model_dump(mode="json"))
                 scene_doc = {
                     "scene_id": scene.scene_id,
                     "project_id": self.project_id,
                     "heading": scene.heading,
                     "locked": False,
-                    "planned_shots": [s.model_dump() for s in scene.shots],
+                    "planned_shots": shot_dicts,
                     "frames": frames,
+                    "directives": scene.directives,
+                    "source_start_line": scene.source_start_line,
+                    "source_end_line": scene.source_end_line,
                 }
                 await store.upsert_record(namespace=vault_ns, record_id=scene.scene_id, data=scene_doc)
                 scene_ids.append(scene.scene_id)
-                total_shots += len(scene.shots)
+                total_shots += len(shot_dicts)
 
             state.scenes_count = len(scene_ids)
             state.unlocked_continuity_scenes = list(scene_ids)
-            return {"planned": True, "scene_ids": scene_ids, "scenes_count": len(scene_ids), "planned_shots_count": total_shots}
+            return {
+                "planned": True,
+                "scene_ids": scene_ids,
+                "scenes_count": len(scene_ids),
+                "planned_shots_count": total_shots,
+                "asset_gate_summary": gate_summary,
+                "asset_gates_blocking": False,
+                "note": "Assets extracted at draft stage; approval gates are enforced at asset approval, not during parsing.",
+            }
 
         if tool_name == "inspect_run_state":
             reviews_raw = await store.list_records(namespace=f"frame_reviews:{self.run_id}")
             rejected = [
-                r for r in (reviews_raw or [])
+                r
+                for r in (reviews_raw or [])
                 if isinstance(r, dict) and str(r.get("decision", "")).lower() == "rejected"
             ]
             state.rejected_frames = rejected
-            if rejected:
-                state.animatic_ready = False
 
             scenes_raw = [s for s in (await store.list_records(namespace=vault_ns) or []) if isinstance(s, dict)]
             scenes_raw.sort(key=lambda x: str(x.get("scene_id") or ""))
@@ -128,21 +186,27 @@ class DynamicToolExecutor:
                 planned_shots.extend(list(sc.get("planned_shots") or []))
                 all_frames.extend(list(sc.get("frames") or []))
 
+            audit = self.auditor.audit(scenes_raw, rejected)
+            state.flagged_frames = list(audit.get("flagged_frames") or [])
             generated_ids = [str(f.get("frame_id")) for f in all_frames if f.get("frame_id")]
             state.scenes_count = len(scenes_raw)
             state.frames_count = len(all_frames)
-            audit = self.auditor.audit(scenes_raw, rejected)
             state.unlocked_continuity_scenes = audit["unlocked_scenes"]
 
             anim = await store.get_record(namespace=f"animatic:{self.run_id}", record_id=f"animatic_{self.run_id}")
-            state.animatic_ready = isinstance(anim, dict) and not rejected
+            manifest_ready = isinstance(anim, dict) and bool(anim.get("ready"))
+            state.animatic_ready = bool(manifest_ready and not rejected and not state.flagged_frames)
             return {
                 "scenes_count": state.scenes_count,
                 "frames_count": state.frames_count,
                 "planned_shots": planned_shots,
                 "generated_frame_ids": generated_ids,
+                "rejected_frames": rejected,
                 "rejected_count": len(rejected),
+                "flagged_frames": state.flagged_frames,
                 "animatic_ready": state.animatic_ready,
+                "manifest_ready": manifest_ready,
+                "animatic_media_ready": bool(isinstance(anim, dict) and anim.get("media_ready")),
                 "continuity_audit": audit,
             }
 
@@ -154,12 +218,23 @@ class DynamicToolExecutor:
             note = str(arguments.get("constraint_note") or "")
             style_key = str(arguments.get("image_style") or "storyboard").lower()
             import re as _re
-            from previs.agents.image_styles import DEFAULT_IMAGE_STYLE, LEGACY_ALIASES, apply_image_style
+
             from previs.agents.asset_bible import build_continuity_injection
+            from previs.agents.image_styles import (
+                DEFAULT_IMAGE_STYLE,
+                LEGACY_ALIASES,
+                apply_image_style,
+            )
 
             resolved_style = LEGACY_ALIASES.get(style_key or "", style_key or DEFAULT_IMAGE_STYLE)
             base_p = f"{prompt} ({note})" if note else prompt
             base_p = build_continuity_injection(self.run_id, base_p)
+            # Inject planned asset IDs so camera routing can match master-sheet angles.
+            _doc_for_refs = await store.get_record(namespace=vault_ns, record_id=scene_id) or {}
+            for _shot in _doc_for_refs.get("planned_shots") or []:
+                if str(_shot.get("shot_id")) == shot_id and _shot.get("referenced_asset_ids"):
+                    base_p = f"{base_p} Assets: {', '.join(_shot['referenced_asset_ids'])}."
+                    break
             if resolved_style in {"sketch_line_drawing", "clay_3d"}:
                 for _bad in ("photorealistic", "realistic", "cinematic photo", "35mm", "DSLR", "photograph", "cinematic"):
                     base_p = _re.sub(rf"\b{_re.escape(_bad)}\b", "", base_p, flags=_re.IGNORECASE)
@@ -177,19 +252,16 @@ class DynamicToolExecutor:
                 if frm.get("frame_id") == frame_id:
                     rev = int(frm.get("revision") or 1) + 1
 
-            filename = f"{frame_id}_rev{rev}.png"
-            out_path = self._artifact_dir() / filename
+            out_path = self._frames_dir() / f"{frame_id}_rev{rev}.png"
             from previs.agents.camera_angle_router import route_master_references
-            route_info = route_master_references(
-                run_id=self.run_id,
-                prompt_text=full_prompt,
-                shot_id=shot_id,
-            )
+
+            route_info = route_master_references(run_id=self.run_id, prompt_text=full_prompt, shot_id=shot_id)
             ref_png_path = route_info.get("reference_image_path")
             if route_info.get("reconstruction_note"):
                 full_prompt = f"{full_prompt} {route_info['reconstruction_note']}"
 
-            render_meta = self.router.render(
+            render_meta = await asyncio.to_thread(
+                self.router.render,
                 out_path=out_path,
                 scene_id=scene_id,
                 shot_id=shot_id,
@@ -202,20 +274,29 @@ class DynamicToolExecutor:
                 denoise=0.65,
                 model_name=arguments.get("model_name") if isinstance(arguments, dict) else None,
             )
-            critic_result = self.critic.evaluate(out_path)
-            image_url = f"/runs/{self.run_id}/agent/artifacts/{filename}"
+            # Visual criticism: VLM primary when enabled, Pillow validity
+            # checks always. Runs off the event loop.
+            critic_result = await evaluate_frame_critique(out_path, full_prompt)
+            passed = bool(critic_result.get("passed"))
+            defect = "" if passed else str(critic_result.get("defect_reason") or "visual_critic_failed")
+            image_url = f"/runs/{self.run_id}/agent/artifacts/frames/{out_path.name}"
 
             frame_record = {
                 "scene_id": scene_id,
                 "shot_id": shot_id,
                 "frame_id": frame_id,
                 "revision": rev,
-                "status": "approved" if critic_result.passed else "flagged",
+                "status": "approved" if passed else "flagged",
                 "prompt": full_prompt,
                 "artifact_path": str(out_path),
                 "image_url": image_url,
                 "render_meta": render_meta,
-                "critic": critic_result.model_dump(),
+                "critic": critic_result,
+                "defect_reason": defect,
+                "camera_route": {
+                    "reference_image_path": ref_png_path,
+                    "reconstruction_note": route_info.get("reconstruction_note"),
+                },
             }
             updated = False
             for idx, frm in enumerate(frames):
@@ -225,28 +306,52 @@ class DynamicToolExecutor:
                     break
             if not updated:
                 frames.append(frame_record)
+                state.frames_count = int(state.frames_count or 0) + 1
 
             scene_doc["frames"] = frames
             await store.upsert_record(namespace=vault_ns, record_id=scene_id, data=scene_doc)
-            state.rejected_frames = [r for r in state.rejected_frames if str(r.get("frame_id") or "") != frame_id]
-            await store.delete_record(namespace=f"frame_reviews:{self.run_id}", record_id="rev_test_1")
+            if passed:
+                # A passing regeneration supersedes any rejection reviews for
+                # this frame (matched by frame_id, whatever the record key).
+                for _rid, _rec in await store.list_records_with_ids(namespace=f"frame_reviews:{self.run_id}"):
+                    if str(_rec.get("frame_id") or "") == frame_id and str(_rec.get("decision", "")).lower() == "rejected":
+                        await store.delete_record(namespace=f"frame_reviews:{self.run_id}", record_id=_rid)
+                state.rejected_frames = [r for r in state.rejected_frames if str(r.get("frame_id") or "") != frame_id]
+            state.flagged_frames = [f for f in state.flagged_frames if str(f.get("frame_id") or "") != frame_id]
+            if not passed:
+                state.flagged_frames.append(frame_record)
             return {**frame_record, "generated": True}
 
         if tool_name == "lock_scene_continuity":
             scene_id = str(arguments.get("scene_id") or "SC_001")
-            state.unlocked_continuity_scenes = [s for s in state.unlocked_continuity_scenes if s != scene_id]
             scene_doc = await store.get_record(namespace=vault_ns, record_id=scene_id)
-            if isinstance(scene_doc, dict):
-                scene_doc["locked"] = True
-                await store.upsert_record(namespace=vault_ns, record_id=scene_id, data=scene_doc)
-            return {"scene_id": scene_id, "locked": True}
+            if not isinstance(scene_doc, dict):
+                return {"scene_id": scene_id, "locked": False, "reason": "scene_not_found"}
+            audit = self.auditor.audit([scene_doc], state.rejected_frames)
+            if not scene_doc.get("frames"):
+                return {"scene_id": scene_id, "locked": False, "reason": "no_frames_yet"}
+            if not audit["healthy"]:
+                return {
+                    "scene_id": scene_id,
+                    "locked": False,
+                    "reason": "scene_not_healthy",
+                    "flagged_frames_count": audit["flagged_frames_count"],
+                    "rejected_count": audit["rejected_count"],
+                }
+            scene_doc["locked"] = True
+            await store.upsert_record(namespace=vault_ns, record_id=scene_id, data=scene_doc)
+            state.unlocked_continuity_scenes = [s for s in state.unlocked_continuity_scenes if s != scene_id]
+            return {"scene_id": scene_id, "locked": True, "continuity_audit": audit}
 
-        if tool_name == "build_animatic_manifest":
+        if tool_name in {"build_animatic_manifest", "build_animatic"}:
+            from previs.agents.export_agent import ExportAgent, build_animatic_mp4
+
             scenes_raw = [s for s in (await store.list_records(namespace=vault_ns) or []) if isinstance(s, dict)]
             scenes_raw.sort(key=lambda x: str(x.get("scene_id") or ""))
             all_frames = [f for sc in scenes_raw for f in (sc.get("frames") or [])]
-            manifest_path = self._artifact_dir() / "animatic_manifest.json"
-            manifest_path.parent.mkdir(parents=True, exist_ok=True)
+
+            media = await asyncio.to_thread(build_animatic_mp4, self.run_id, all_frames)
+            manifest_path = self._run_dir() / "animatic_manifest.json"
             anim_doc = {
                 "run_id": self.run_id,
                 "project_id": self.project_id,
@@ -254,22 +359,40 @@ class DynamicToolExecutor:
                 "frames_count": len(all_frames),
                 "frames": all_frames,
                 "manifest_artifact_path": str(manifest_path),
-                "ready": True,
+                "ready": True,  # manifest-ready (legacy field); see manifest_ready/media_ready below
+                "manifest_ready": True,
+                "media_ready": bool(media.get("media_ready")),
+                "animatic": media,
+                "bundle": None,  # filled below, after the bundle includes this manifest
+                "created_at_utc": utc_now_iso(),
             }
+            manifest_path.parent.mkdir(parents=True, exist_ok=True)
+            manifest_path.write_text(json.dumps(anim_doc, indent=2), encoding="utf-8")
+            exporter = ExportAgent()
+            bundle = await asyncio.to_thread(exporter.export_bundle, self.run_id, frames=all_frames)
+            anim_doc["bundle"] = bundle
             manifest_path.write_text(json.dumps(anim_doc, indent=2), encoding="utf-8")
             await store.upsert_record(
                 namespace=f"animatic:{self.run_id}",
                 record_id=f"animatic_{self.run_id}",
                 data=anim_doc,
             )
-            state.animatic_ready = True
-            return {"animatic_ready": True, "manifest_artifact_path": str(manifest_path), "frames_count": len(all_frames)}
+            state.animatic_ready = bool(anim_doc["manifest_ready"] and not state.rejected_frames and not state.flagged_frames)
+            return {
+                "animatic_ready": state.animatic_ready,
+                "manifest_ready": True,
+                "animatic_media_ready": bool(media.get("media_ready")),
+                "manifest_artifact_path": str(manifest_path),
+                "media": media,
+                "bundle": {k: bundle.get(k) for k in ("exported", "uri", "download_uri", "checksum_sha256", "media_ready")},
+                "frames_count": len(all_frames),
+            }
 
-        return {"tool_name": tool_name, "status": "noop"}
+        raise ToolValidationError(f"Unknown tool {tool_name!r} reached executor")  # pragma: no cover
 
 
 class AgentController:
-    """Autonomous loop with hard kill-switches (steps, USD budget, wall-clock timeout, stall detection)."""
+    """Director loop with hard kill-switches and a true single-step mode."""
 
     def __init__(
         self,
@@ -280,6 +403,7 @@ class AgentController:
         max_wall_clock_sec: float = 900.0,
         planner: PlannerFn | None = None,
     ) -> None:
+        validate_safe_id(run_id, "run_id")
         self.run_id = run_id
         self.project_id = project_id
         self.max_steps = max_steps
@@ -312,22 +436,194 @@ class AgentController:
         store = resolve_persistence_adapter()
         await store.upsert_record(namespace="agent_runs", record_id=self.run_id, data=state.model_dump(mode="json"))
 
+    def _result(self, state: AgentRunState, steps_executed: int) -> AgentStepResult:
+        manifest_ready = bool(state.animatic_ready)
+        media_ready = False
+        # The animatic document carries the authoritative media flag.
+        anim_path = resolve_contained_path(self.run_id, "animatic_manifest.json")
+        if anim_path.is_file():
+            try:
+                doc = json.loads(anim_path.read_text(encoding="utf-8"))
+                manifest_ready = bool(doc.get("manifest_ready", doc.get("ready")))
+                media_ready = bool(doc.get("media_ready"))
+            except Exception:
+                manifest_ready = bool(state.animatic_ready)
+        return AgentStepResult(
+            run_id=self.run_id,
+            steps_executed=steps_executed,
+            final_status=state.status,
+            spent_budget_usd=state.spent_budget_usd,
+            animatic_ready=state.animatic_ready,
+            manifest_ready=manifest_ready,
+            animatic_media_ready=media_ready,
+            state=state,
+        )
+
+    async def _decide_and_act(
+        self, state: AgentRunState, initial_args: dict[str, Any] | None, step_t0: float
+    ) -> tuple[AgentDecision, dict[str, Any], float]:
+        """One perceive→decide→act cycle. Returns (decision, tool_output, cost)."""
+
+        obs = await self.tools.execute("inspect_run_state", {}, state)
+        if initial_args:
+            for key in ("screenplay_text", "default_frame_count", "image_style", "model_name"):
+                if initial_args.get(key) not in (None, ""):
+                    obs[key] = initial_args[key]
+        try:
+            decision = await self.planner(state, obs)
+        except Exception as exc:
+            decision = AgentDecision(
+                status="abort",
+                action=None,
+                reason=f"Planner failed: {exc}",
+                confidence=0.0,
+                planner_source="llm",
+                fallback_reason=str(exc),
+            )
+        state.step_count += 1
+
+        if decision.status in {"finish", "escalate", "abort"}:
+            state.history.append(
+                AgentStepRecord(
+                    step_number=state.step_count,
+                    phase="decide",
+                    decision=decision,
+                    observation_summary=obs,
+                    cost_delta_usd=0.0,
+                )
+            )
+            return decision, {}, 0.0
+
+        action = decision.action
+        tool_name = action.tool_name if action else ""
+        tool_args = dict(action.arguments) if action else {}
+        try:
+            spec = validate_tool_call(tool_name, tool_args)
+        except ToolValidationError as exc:
+            state.history.append(
+                AgentStepRecord(
+                    step_number=state.step_count,
+                    phase="evaluate",
+                    decision=decision,
+                    observation_summary=obs,
+                    tool_output={"error": str(exc)},
+                    cost_delta_usd=0.0,
+                    error=str(exc),
+                )
+            )
+            state.last_error = str(exc)
+            state.status = "escalated"
+            return decision, {"error": str(exc)}, 0.0
+
+        if state.spent_budget_usd + spec.estimated_cost_usd > state.max_budget_usd:
+            state.status = "budget_exhausted"
+            state.history.append(
+                AgentStepRecord(
+                    step_number=state.step_count,
+                    phase="decide",
+                    decision=decision,
+                    observation_summary=obs,
+                    cost_delta_usd=0.0,
+                    error="budget_exhausted_before_tool",
+                )
+            )
+            return decision, {"error": "budget_exhausted_before_tool"}, 0.0
+
+        try:
+            tool_out = await execute_with_retry_and_timeout(
+                lambda: self.tools.execute(tool_name, tool_args, state),
+                timeout_s=float(spec.timeout_s),
+                max_retries=int(spec.max_retries),
+                backoff_s=float(settings.tool_retry_backoff_s),
+            )
+        except Exception as exc:
+            state.history.append(
+                AgentStepRecord(
+                    step_number=state.step_count,
+                    phase="evaluate",
+                    decision=decision,
+                    observation_summary=obs,
+                    tool_output={"error": str(exc)},
+                    cost_delta_usd=0.0,
+                    error=f"{tool_name} failed: {exc}",
+                )
+            )
+            state.last_error = f"{tool_name} failed: {exc}"
+            state.status = "escalated"
+            return decision, {"error": str(exc)}, 0.0
+
+        cost_delta = compute_actual_tool_cost_usd(tool_name, tool_out)
+        state.spent_budget_usd = round(state.spent_budget_usd + cost_delta, 6)
+        latency_ms = round((time.monotonic() - step_t0) * 1000, 2)
+        await self.bus.publish(
+            "agent.tool_executed",
+            {
+                "run_id": self.run_id,
+                "step": state.step_count,
+                "tool_name": tool_name,
+                "planner_source": decision.planner_source,
+                "estimated_cost_usd": spec.estimated_cost_usd,
+                "actual_cost_usd": cost_delta,
+                "latency_ms": latency_ms,
+                "critic": tool_out.get("critic"),
+                "provider": settings.infra_provider,
+                "timestamp_utc": utc_now_iso(),
+            },
+        )
+        new_fp = _fingerprint_state(state)
+        if new_fp == state.last_state_fingerprint and tool_name != "build_animatic_manifest" and tool_name != "build_animatic":
+            state.no_progress_streak += 1
+        else:
+            state.no_progress_streak = 0
+            state.last_state_fingerprint = new_fp
+        state.history.append(
+            AgentStepRecord(
+                step_number=state.step_count,
+                phase="evaluate",
+                decision=decision,
+                observation_summary=obs,
+                tool_output={**tool_out, "latency_ms": latency_ms},
+                cost_delta_usd=cost_delta,
+            )
+        )
+        return decision, tool_out, cost_delta
+
+    async def run_step(
+        self, goal: str | None = None, initial_args: dict[str, Any] | None = None
+    ) -> AgentStepResult:
+        """Execute exactly one planner decision (used by POST /step)."""
+
+        state = await self.load_or_init_state(goal=goal)
+        if state.status in {"completed", "failed"}:
+            return self._result(state, steps_executed=0)
+        state.status = "running"
+        await wait_if_paused_async(self.run_id)
+        step_t0 = time.monotonic()
+        decision, _tool_out, _cost = await self._decide_and_act(state, initial_args, step_t0)
+        if decision.status in {"finish", "escalate", "abort"} and state.status == "running":
+            state.status = {"finish": "completed", "escalate": "escalated", "abort": "failed"}[decision.status]
+        await self._persist_state(state)
+        return self._result(state, steps_executed=1)
+
     async def run_loop(self, goal: str | None = None, initial_args: dict[str, Any] | None = None) -> AgentStepResult:
         started_at = time.monotonic()
         state = await self.load_or_init_state(goal=goal)
         state.status = "running"
         steps_this_call = 0
 
-        await self.bus.publish("agent.loop_started", {
-            "run_id": self.run_id,
-            "project_id": self.project_id,
-            "max_steps": state.max_steps,
-            "max_budget_usd": state.max_budget_usd,
-            "provider": settings.infra_provider,
-            "timestamp_utc": utc_now_iso(),
-        })
+        await self.bus.publish(
+            "agent.loop_started",
+            {
+                "run_id": self.run_id,
+                "project_id": self.project_id,
+                "max_steps": state.max_steps,
+                "max_budget_usd": state.max_budget_usd,
+                "provider": settings.infra_provider,
+                "timestamp_utc": utc_now_iso(),
+            },
+        )
 
-        while state.step_count < state.max_steps:
+        while steps_this_call < self.max_steps:
             if (time.monotonic() - started_at) > self.max_wall_clock_sec:
                 state.status = "escalated"
                 state.last_error = "wall_clock_timeout_exceeded"
@@ -336,67 +632,18 @@ class AgentController:
                 state.status = "budget_exhausted"
                 break
 
+            await wait_if_paused_async(self.run_id)
             step_t0 = time.monotonic()
-            obs = await self.tools.execute("inspect_run_state", {}, state)
-            if initial_args and initial_args.get("screenplay_text"):
-                obs["screenplay_text"] = initial_args["screenplay_text"]
-                obs["default_frame_count"] = initial_args.get("default_frame_count", 2)
-                obs["image_style"] = initial_args.get("image_style", "storyboard")
-
-            decision = await self.planner(state, obs)
-            state.step_count += 1
+            decision, _tool_out, _cost = await self._decide_and_act(state, initial_args, step_t0)
             steps_this_call += 1
-
-            if decision.status in {"finish", "escalate", "abort"}:
-                state.status = {"finish": "completed", "escalate": "escalated", "abort": "failed"}[decision.status]
-                state.history.append(AgentStepRecord(
-                    step_number=state.step_count,
-                    phase="decide",
-                    decision=decision,
-                    observation_summary=obs,
-                    cost_delta_usd=0.0,
-                ))
-                break
-
-            action = decision.action
-            tool_name = action.tool_name if action else "inspect_run_state"
-            tool_args = dict(action.arguments) if action else {}
-            cost_delta = TOOL_COSTS_USD.get(tool_name, 0.002)
-            if state.spent_budget_usd + cost_delta > state.max_budget_usd:
-                state.status = "budget_exhausted"
-                break
-
-            tool_out = await self.tools.execute(tool_name, tool_args, state)
-            state.spent_budget_usd = round(state.spent_budget_usd + cost_delta, 6)
-            latency_ms = round((time.monotonic() - step_t0) * 1000, 2)
-
-            await self.bus.publish("agent.tool_executed", {
-                "run_id": self.run_id,
-                "step": state.step_count,
-                "tool_name": tool_name,
-                "estimated_cost_usd": cost_delta,
-                "latency_ms": latency_ms,
-                "critic": tool_out.get("critic"),
-                "provider": settings.infra_provider,
-            })
-
-            new_fp = _fingerprint_state(state)
-            if new_fp == state.last_state_fingerprint and tool_name != "build_animatic_manifest":
-                state.no_progress_streak += 1
-            else:
-                state.no_progress_streak = 0
-                state.last_state_fingerprint = new_fp
-
-            state.history.append(AgentStepRecord(
-                step_number=state.step_count,
-                phase="evaluate",
-                decision=decision,
-                observation_summary=obs,
-                tool_output={**tool_out, "latency_ms": latency_ms},
-                cost_delta_usd=cost_delta,
-            ))
             await self._persist_state(state)
 
+            if decision.status in {"finish", "escalate", "abort"}:
+                if state.status == "running":
+                    state.status = {"finish": "completed", "escalate": "escalated", "abort": "failed"}[decision.status]
+                break
+            if state.status in {"escalated", "budget_exhausted", "failed"}:
+                break
             if state.no_progress_streak >= 3:
                 state.status = "escalated"
                 state.last_error = "no_progress_streak_exceeded"
@@ -406,48 +653,17 @@ class AgentController:
                 state.status = "max_steps_reached"
 
         await self._persist_state(state)
-        await self.bus.publish("agent.loop_completed", {
-            "run_id": self.run_id,
-            "project_id": self.project_id,
-            "steps_executed": state.step_count,
-            "final_status": state.status,
-            "spent_budget_usd": state.spent_budget_usd,
-            "animatic_ready": state.animatic_ready,
-            "elapsed_ms": round((time.monotonic() - started_at) * 1000, 2),
-            "timestamp_utc": utc_now_iso(),
-        })
-        return AgentStepResult(
-            run_id=self.run_id,
-            steps_executed=steps_this_call,
-            final_status=state.status,
-            spent_budget_usd=state.spent_budget_usd,
-            animatic_ready=state.animatic_ready,
-            state=state,
+        await self.bus.publish(
+            "agent.loop_completed",
+            {
+                "run_id": self.run_id,
+                "project_id": self.project_id,
+                "steps_executed": steps_this_call,
+                "final_status": state.status,
+                "spent_budget_usd": state.spent_budget_usd,
+                "animatic_ready": state.animatic_ready,
+                "elapsed_ms": round((time.monotonic() - started_at) * 1000, 2),
+                "timestamp_utc": utc_now_iso(),
+            },
         )
-
-
-def compute_actual_tool_cost_usd(tool_name: str, tool_output: dict | None = None, fallback_map: dict | None = None) -> float:
-    """Prefer provider-reported cost; fall back to configured estimate."""
-    if isinstance(tool_output, dict):
-        meta = tool_output.get("render_meta") or {}
-        for key in ("actual_cost_usd", "provider_cost_usd", "cost_usd"):
-            val = tool_output.get(key) if key in tool_output else meta.get(key)
-            if isinstance(val, (int, float)) and val >= 0:
-                return float(val)
-    if isinstance(fallback_map, dict) and tool_name in fallback_map:
-        return float(fallback_map[tool_name])
-    return 0.0
-
-
-async def execute_with_retry_and_timeout(coro_factory, timeout_s: float = 120.0, max_retries: int = 2, backoff_s: float = 1.5):
-    import asyncio
-    last_exc = None
-    for attempt in range(max_retries + 1):
-        try:
-            return await asyncio.wait_for(coro_factory(), timeout=timeout_s)
-        except Exception as exc:
-            last_exc = exc
-            if attempt >= max_retries:
-                raise
-            await asyncio.sleep(backoff_s * (2 ** attempt))
-    raise last_exc
+        return self._result(state, steps_executed=steps_this_call)

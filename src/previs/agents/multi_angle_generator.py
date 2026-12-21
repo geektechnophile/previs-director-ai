@@ -86,7 +86,9 @@ def generate_dual_master_sheets(
     prefix = normalize_asset_prefix(asset_id)
     angles = angles_override or get_required_angles(prefix)
 
-    asset_dir = Path("/tmp/previs_data") / run_id / "assets" / asset_id
+    from previs.services.artifact_store import resolve_contained_path
+
+    asset_dir = resolve_contained_path(run_id, "assets", asset_id)
     asset_dir.mkdir(parents=True, exist_ok=True)
 
     adapter = resolve_image_adapter(adapter_override=adapter_override)

@@ -1,45 +1,67 @@
+from __future__ import annotations
+
 import json
 from typing import Literal
-from redis.asyncio import Redis
 
 from previs.config.settings import settings
 
-ImageBackend = Literal["comfyui", "gemini"]
+ImageBackend = Literal["comfyui", "gemini", "placeholder"]
 AudioBackend = Literal["local", "gemini"]
 
 RUNTIME_BACKENDS_KEY = "previs:runtime:backends"
 
 
+def _normalise_image_backend(value: object) -> ImageBackend:
+    raw = str(value or "").strip().lower()
+    if raw in {"comfyui", "comfyui_http"}:
+        return "comfyui"
+    if raw == "gemini":
+        return "gemini"
+    return "placeholder"
+
+
 def _default_backends() -> dict[str, str]:
-    default_img: ImageBackend = (
-        "comfyui" if str(settings.image_gen_backend).lower() == "comfyui" else "gemini"
-    )
-    default_aud: AudioBackend = (
-        "gemini" if str(getattr(settings, "audio_gen_backend", "local")).lower() == "gemini" else "local"
-    )
     return {
-        "image_backend": default_img,
-        "audio_backend": default_aud,
+        "image_backend": _normalise_image_backend(
+            settings.image_backend or settings.image_gen_backend
+        ),
+        "audio_backend": "local",
     }
 
 
 async def get_runtime_backends() -> dict[str, str]:
-    """Reads live image & audio backend preferences from Redis, falling back to settings."""
+    """Return configured backends.
+
+    Redis preference storage is optional: when ``REDIS_URL`` is unset or the
+    ``redis`` package/service is unavailable, settings remain authoritative.
+    This function must never crash merely because an optional profile is not
+    configured.
+    """
+
     defaults = _default_backends()
+    redis_url = str(getattr(settings, "redis_url", "") or "").strip()
+    if not redis_url:
+        return defaults
     try:
-        r = Redis.from_url(settings.redis_url)
-        raw = await r.get(RUNTIME_BACKENDS_KEY)
-        await r.aclose()
+        from redis.asyncio import Redis
+
+        client = Redis.from_url(redis_url)
+        try:
+            raw = await client.get(RUNTIME_BACKENDS_KEY)
+        finally:
+            await client.aclose()
         if raw:
             parsed = json.loads(raw)
-            img = parsed.get("image_backend", defaults["image_backend"])
-            aud = parsed.get("audio_backend", defaults["audio_backend"])
             return {
-                "image_backend": "comfyui" if img == "comfyui" else "gemini",
-                "audio_backend": "gemini" if aud == "gemini" else "local",
+                "image_backend": _normalise_image_backend(
+                    parsed.get("image_backend", defaults["image_backend"])
+                ),
+                "audio_backend": "gemini"
+                if str(parsed.get("audio_backend", "")).lower() == "gemini"
+                else "local",
             }
     except Exception:
-        pass
+        return defaults
     return defaults
 
 
@@ -47,17 +69,24 @@ async def set_runtime_backends(
     image_backend: ImageBackend | None = None,
     audio_backend: AudioBackend | None = None,
 ) -> dict[str, str]:
-    """Persists updated image & audio backend choices in Redis for immediate runtime switching."""
+    """Persist preference changes when Redis is configured; otherwise return config."""
+
     current = await get_runtime_backends()
-    if image_backend in ("comfyui", "gemini"):
+    if image_backend in ("comfyui", "gemini", "placeholder"):
         current["image_backend"] = image_backend
     if audio_backend in ("local", "gemini"):
         current["audio_backend"] = audio_backend
 
-    try:
-        r = Redis.from_url(settings.redis_url)
-        await r.set(RUNTIME_BACKENDS_KEY, json.dumps(current))
-        await r.aclose()
-    except Exception:
-        pass
+    redis_url = str(getattr(settings, "redis_url", "") or "").strip()
+    if redis_url:
+        try:
+            from redis.asyncio import Redis
+
+            client = Redis.from_url(redis_url)
+            try:
+                await client.set(RUNTIME_BACKENDS_KEY, json.dumps(current))
+            finally:
+                await client.aclose()
+        except Exception:
+            pass
     return current

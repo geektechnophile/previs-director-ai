@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import os
 from typing import Any
 from pydantic import BaseModel, Field
@@ -24,7 +25,7 @@ class ModelCapabilityRegistry:
         self._caps["comfyui_http"] = BackendCapability(
             backend_id="comfyui_http",
             modality="image",
-            available=True,
+            available=bool(os.getenv("COMFYUI_URL") or os.getenv("PREVIS_IMAGE_BACKEND")),
             endpoint=os.getenv("COMFYUI_URL", "http://host.docker.internal:8188"),
             vram_gb=8.0,
             cost_per_call_usd=0.015,
@@ -39,7 +40,7 @@ class ModelCapabilityRegistry:
         self._caps["trimesh_procedural"] = BackendCapability(
             backend_id="trimesh_procedural",
             modality="geometry",
-            available=True,
+            available=importlib.util.find_spec("trimesh") is not None,
             endpoint="local://trimesh",
             cost_per_call_usd=0.0,
             metadata={"formats": ["glb", "obj"], "mode": "procedural_proxy_mesh"},

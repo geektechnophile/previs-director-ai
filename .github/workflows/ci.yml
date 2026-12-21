@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install (dev + geometry + export extras)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,geometry,export]"
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Compile-check
+        run: python -m compileall -q src tests scripts
+      - name: Verify claims
+        run: python scripts/verify_claims.py
+      - name: Tests
+        run: pytest -q

@@ -6,8 +6,21 @@ import re
 import tempfile
 from pathlib import Path
 
-BASE_DATA_DIR = Path(os.getenv("PREVIS_DATA_DIR", "/tmp/previs_data")).resolve()
+from previs.config.runtime_paths import get_runtime_paths
+
 _SAFE_ID_RE = re.compile(r"^[a-zA-Z0-9._-]{1,80}$")
+
+
+def get_base_data_dir() -> Path:
+    """Return the currently configured data root (resolved dynamically)."""
+
+    return get_runtime_paths().root
+
+
+# Backwards-compatible constant for older imports. New code should call
+# get_base_data_dir() so tests that change LOCAL_DATA_DIR/PREVIS_DATA_DIR take
+# effect without reimporting modules.
+BASE_DATA_DIR = get_base_data_dir()
 
 
 def validate_safe_id(value: str, label: str = "id") -> str:
@@ -17,10 +30,17 @@ def validate_safe_id(value: str, label: str = "id") -> str:
 
 
 def resolve_contained_path(*parts: str) -> Path:
-    target = BASE_DATA_DIR.joinpath(*parts).resolve()
-    if BASE_DATA_DIR not in target.parents and target != BASE_DATA_DIR:
+    base = get_base_data_dir()
+    for part in parts:
+        validate_safe_id(part, "path segment")
+    target = base.joinpath(*parts).resolve()
+    if base not in target.parents and target != base:
         raise ValueError(f"Path traversal blocked: {target}")
     return target
+
+
+def run_artifact_dir(run_id: str, *parts: str) -> Path:
+    return resolve_contained_path(run_id, *parts)
 
 
 def atomic_write_bytes(target: Path, data: bytes) -> str:

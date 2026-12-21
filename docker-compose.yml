@@ -4,22 +4,20 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: previs-studio-api
-    env_file:
-      - .env
     environment:
       PREVIS_HOST: ${PREVIS_HOST:-0.0.0.0}
       PREVIS_PORT: ${PREVIS_PORT:-8000}
       INFRA_PROVIDER: ${INFRA_PROVIDER:-local}
-      PERSISTENCE_ADAPTER: ${PERSISTENCE_ADAPTER:-local}
+      PERSISTENCE_ADAPTER: ${PERSISTENCE_ADAPTER:-sqlite}
       OBJECT_VAULT_ADAPTER: ${OBJECT_VAULT_ADAPTER:-local}
       EVENT_BUS_BACKEND: ${EVENT_BUS_BACKEND:-memory}
-      LOCAL_DATA_DIR: ${LOCAL_DATA_DIR:-/app/.data/previs}
+      PREVIS_DATA_DIR: ${PREVIS_DATA_DIR:-/data/previs}
     ports:
       - "${PREVIS_PORT:-8000}:8000"
     volumes:
-      - previs_data:/app/.data/previs
+      - previs_data:/data/previs
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8000/diagnostics"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/healthz"]
       interval: 15s
       timeout: 5s
       retries: 5

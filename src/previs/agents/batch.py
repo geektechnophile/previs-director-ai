@@ -1,5 +1,7 @@
 from typing import Any
+
 from pydantic import BaseModel, Field
+
 from previs.agents.controller import AgentController
 from previs.agents.planner import default_dynamic_planner
 from previs.agents.state import utc_now_iso
@@ -30,40 +32,44 @@ async def execute_batch_agent_runs(
     runs: list[dict[str, Any]],
     default_max_steps: int = 8,
     default_max_budget_usd: float = 1.0,
+    max_concurrency: int | None = None,
 ) -> BatchAgentRunReport:
-    results: list[BatchRunItemResult] = []
-    completed = 0
-    failed = 0
-    total_cost = 0.0
+    """Run a batch of agent runs with bounded parallelism.
 
-    for item in runs:
+    Concurrency is capped by ``settings.max_batch_concurrency`` (or the
+    explicit ``max_concurrency`` argument); result order matches input order.
+    """
+
+    import asyncio
+
+    from previs.config.settings import settings
+
+    limit = max(1, int(max_concurrency or settings.max_batch_concurrency or 1))
+    semaphore = asyncio.Semaphore(limit)
+
+    async def _run_one(item: dict[str, Any]) -> BatchRunItemResult:
         run_id = str(item.get("run_id") or "")
         project_id = str(item.get("project_id") or "default_project")
         max_steps = int(item.get("max_steps") or default_max_steps)
         max_budget = float(item.get("max_budget_usd") or default_max_budget_usd)
-        try:
-            ctrl = AgentController(
-                run_id=run_id,
-                project_id=project_id,
-                max_steps=max_steps,
-                max_budget_usd=max_budget,
-                planner=default_dynamic_planner,
-            )
-            step_res = await ctrl.run_loop(
-                goal=item.get("goal"),
-                initial_args={
-                    k: v
-                    for k, v in item.items()
-                    if k in {"screenplay_text", "default_frame_count"} and v is not None
-                },
-            )
-            total_cost += step_res.spent_budget_usd
-            if step_res.final_status in {"completed", "escalated", "budget_exhausted", "max_steps_reached"}:
-                completed += 1
-            else:
-                failed += 1
-            results.append(
-                BatchRunItemResult(
+        async with semaphore:
+            try:
+                ctrl = AgentController(
+                    run_id=run_id,
+                    project_id=project_id,
+                    max_steps=max_steps,
+                    max_budget_usd=max_budget,
+                    planner=default_dynamic_planner,
+                )
+                step_res = await ctrl.run_loop(
+                    goal=item.get("goal"),
+                    initial_args={
+                        k: v
+                        for k, v in item.items()
+                        if k in {"screenplay_text", "default_frame_count", "image_style"} and v is not None
+                    },
+                )
+                return BatchRunItemResult(
                     run_id=run_id,
                     project_id=project_id,
                     status=step_res.final_status,
@@ -71,18 +77,18 @@ async def execute_batch_agent_runs(
                     spent_budget_usd=step_res.spent_budget_usd,
                     animatic_ready=step_res.animatic_ready,
                 )
-            )
-        except Exception as exc:
-            failed += 1
-            results.append(
-                BatchRunItemResult(
+            except Exception as exc:
+                return BatchRunItemResult(
                     run_id=run_id,
                     project_id=project_id,
                     status="failed",
                     error=str(exc),
                 )
-            )
 
+    results = list(await asyncio.gather(*(_run_one(item) for item in runs)))
+    completed = sum(1 for r in results if r.status in {"completed", "escalated", "budget_exhausted", "max_steps_reached"})
+    failed = len(results) - completed
+    total_cost = sum(r.spent_budget_usd for r in results)
     return BatchAgentRunReport(
         batch_id=batch_id,
         total_runs=len(runs),

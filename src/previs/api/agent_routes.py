@@ -1,11 +1,16 @@
-import threading
-import os
+from datetime import UTC
 from pathlib import Path
-from fastapi.responses import FileResponse
 from typing import Any
+
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from previs.agents.audit import AgentAuditReport, load_agent_run_audit, record_agent_run_audit
+
+from previs.agents.audit import (
+    AgentAuditReport,
+    load_agent_run_audit,
+    record_agent_run_audit,
+)
 from previs.agents.batch import (
     AgentBatchComparisonReport,
     AgentBatchPruneResult,
@@ -24,6 +29,7 @@ from previs.agents.overview import AgentRunOverview, build_agent_run_overview
 from previs.agents.replay import AgentReplayReport, build_agent_replay, reset_agent_run
 from previs.agents.state import AgentRunState, AgentStepResult
 from previs.flow_adapters.registry import resolve_persistence_adapter
+from previs.services.artifact_store import validate_safe_id
 
 router = APIRouter(prefix="/runs/{run_id}/agent", tags=["agent"])
 batch_router = APIRouter(prefix="/agent/batch", tags=["agent-batch"])
@@ -54,7 +60,7 @@ class BatchPruneRequest(BaseModel):
 
 @router.get("/health")
 async def get_agent_health(run_id: str) -> dict[str, Any]:
-    health: AgentStackHealth = await check_agent_health(run_id=run_id)
+    health: AgentStackHealth = check_agent_health(run_id=run_id)
     return health.to_dict()
 
 
@@ -100,15 +106,34 @@ async def run_agent_loop(run_id: str, req: AgentStartRequest) -> AgentStepResult
 
 @router.post("/step", response_model=AgentStepResult)
 async def step_agent_once(run_id: str, req: AgentStartRequest) -> AgentStepResult:
+    """Execute exactly one planner decision and persist it."""
     project_id = (req.project_id or "default_project").strip()
     controller = AgentController(
         run_id=run_id,
         project_id=project_id,
-        max_steps=1,
+        max_steps=max(req.max_steps, 1),
         max_budget_usd=req.max_budget_usd,
         planner=model_driven_planner,
     )
-    return await controller.run_loop(goal=req.goal)
+    initial_args: dict[str, Any] = {}
+    if req.screenplay_text:
+        initial_args["screenplay_text"] = req.screenplay_text
+        initial_args["default_frame_count"] = req.default_frame_count
+        if req.image_style:
+            initial_args["image_style"] = req.image_style
+        if req.model_name:
+            initial_args["model_name"] = req.model_name
+    result = await controller.run_step(goal=req.goal, initial_args=initial_args or None)
+    record_agent_run_audit(
+        run_id=run_id,
+        entry={
+            "event": "step_completed",
+            "final_status": result.final_status,
+            "steps_executed": result.steps_executed,
+            "spent_budget_usd": result.spent_budget_usd,
+        },
+    )
+    return result
 
 
 @router.get("/state", response_model=AgentRunState)
@@ -122,7 +147,7 @@ async def get_agent_state(run_id: str) -> AgentRunState:
 
 @router.get("/audit", response_model=AgentAuditReport)
 async def get_agent_audit(run_id: str) -> AgentAuditReport:
-    return await load_agent_run_audit(run_id=run_id)
+    return load_agent_run_audit(run_id=run_id)
 
 
 @router.get("/events", response_model=AgentEventsQueryReport)
@@ -184,14 +209,72 @@ async def batch_prune_runs(req: BatchPruneRequest) -> AgentBatchPruneResult:
     return await prune_agent_batch_runs(batch_id=req.batch_id, run_ids=req.run_ids)
 
 
-@router.get("/artifacts/{filename}")
-async def get_agent_artifact(run_id: str, filename: str) -> FileResponse:
-    safe_name = Path(filename).name
-    base = Path(os.getenv("LOCAL_DATA_DIR") or ".previs_state")
-    file_path = base / run_id / safe_name
-    if not file_path.is_file():
-        raise HTTPException(status_code=404, detail=f"Artifact not found: {safe_name}")
-    return FileResponse(path=str(file_path))
+@router.get("/artifacts/{filepath:path}")
+async def get_agent_artifact(run_id: str, filepath: str) -> FileResponse:
+    from previs.services.artifact_store import resolve_contained_path
+
+    try:
+        validate_safe_id(run_id, "run_id")
+        run_dir = resolve_contained_path(run_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    # Serve contained paths first, then fall back to a basename search in the
+    # known artifact subdirectories for legacy flat URLs.
+    candidates = []
+    try:
+        candidates.append(resolve_contained_path(run_id, *filepath.split("/")))
+    except ValueError:
+        pass
+    name = Path(filepath).name
+    for sub in ("frames", "assets", "exports", ""):
+        candidates.append(run_dir / sub / name if sub else run_dir / name)
+    for cand in candidates:
+        resolved = cand.resolve()
+        if run_dir in resolved.parents and resolved.is_file():
+            return FileResponse(path=str(resolved))
+    raise HTTPException(status_code=404, detail=f"Artifact not found: {filepath}")
+
+
+@router.get("/exports/{filename}")
+async def get_agent_export(run_id: str, filename: str) -> FileResponse:
+    from previs.services.artifact_store import resolve_contained_path
+
+    try:
+        validate_safe_id(run_id, "run_id")
+        path = resolve_contained_path(run_id, "exports", filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f"Export not found: {filename}")
+    media = "video/mp4" if filename.endswith(".mp4") else "application/zip" if filename.endswith(".zip") else "application/json"
+    return FileResponse(path=str(path), media_type=media, filename=filename)
+
+
+async def _find_frame_by_shot(run_id: str, shot_id: str):
+    """Locate (scene_id, scene_doc, frame_record) for a shot_id, or Nones."""
+
+    store = resolve_persistence_adapter()
+    scenes = await store.list_records(namespace=f"vault:{run_id}")
+    for doc in scenes or []:
+        if not isinstance(doc, dict):
+            continue
+        for frame in doc.get("frames") or []:
+            if str(frame.get("shot_id") or "") == shot_id:
+                return str(doc.get("scene_id") or ""), doc, frame
+    return None, None, None
+
+
+async def _save_frame(run_id: str, scene_id: str, scene_doc: dict, frame: dict) -> None:
+    frames = list(scene_doc.get("frames") or [])
+    for idx, existing in enumerate(frames):
+        if str(existing.get("shot_id") or "") == str(frame.get("shot_id") or "") and str(existing.get("frame_id") or "") == str(frame.get("frame_id") or ""):
+            frames[idx] = frame
+            break
+    else:
+        frames.append(frame)
+    scene_doc["frames"] = frames
+    store = resolve_persistence_adapter()
+    await store.upsert_record(namespace=f"vault:{run_id}", record_id=scene_id, data=scene_doc)
 
 
 class ShotRegenRequest(BaseModel):
@@ -200,68 +283,109 @@ class ShotRegenRequest(BaseModel):
     model_name: str | None = None
 
 
+class ShotReviewRequest(BaseModel):
+    decision: str  # "approved" | "rejected"
+    note: str = ""
+
+
 @router.post("/shots/{shot_id}/regenerate")
-def regenerate_shot(run_id: str, shot_id: str, req: ShotRegenRequest):
-    """Re-render a single Phase 2 shot with strict Phase 1 image_style and model_name."""
-    from pathlib import Path as _Path
-    from previs.agents.workers import PromptCompilerWorker, RenderRouterWorker
-    from previs.agents.image_styles import DEFAULT_IMAGE_STYLE, LEGACY_ALIASES, apply_image_style
+async def regenerate_shot(run_id: str, shot_id: str, req: ShotRegenRequest):
+    """Re-render a persisted shot as a new revision (persisted, not SC_001-hardcoded)."""
+    from previs.agents.controller import DynamicToolExecutor
+    from previs.agents.state import AgentRunState
 
-    # Resolve run directory & fallback image_style from Phase 1 Asset Bible
-    base_dir = _Path("/tmp/previs_data") / run_id
-    style_key = req.image_style
-    if not style_key:
-        bible_path = base_dir / "asset_bible.json"
-        if bible_path.is_file():
-            import json as _json
-            bible_data = _json.loads(bible_path.read_text(encoding="utf-8"))
-            style_key = bible_data.get("image_style")
-    style_key = style_key or "sketch_line_drawing"
-
-    resolved_style = LEGACY_ALIASES.get(style_key or "", style_key or DEFAULT_IMAGE_STYLE)
-    _, neg_prompt = apply_image_style("", resolved_style)
-
-    compiler = PromptCompilerWorker()
-    prompt = compiler.compile(
-        heading=shot_id,
-        action_text=req.reviewer_note or f"Storyboard frame for {shot_id}",
-        scene_id="SC_001",
-        shot_id=shot_id,
-        image_style=style_key,
-    )
-
-    out_dir = base_dir / "frames"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / f"{shot_id}_regen.png"
-
-    worker = RenderRouterWorker()
-    meta = worker.render(
-        out_path=out_path,
-        scene_id="SC_001",
-        shot_id=shot_id,
-        frame_id=f"{shot_id}_regen",
-        prompt=prompt,
-        revision=2,
-        image_style=style_key,
-        negative_prompt=neg_prompt,
-        model_name=req.model_name,
-    )
+    scene_id, scene_doc, frame = await _find_frame_by_shot(run_id, shot_id)
+    if frame is None:
+        raise HTTPException(status_code=404, detail=f"Shot {shot_id} not found for run {run_id}; run the agent loop first")
+    store = resolve_persistence_adapter()
+    raw_state = await store.get_record(namespace="agent_runs", record_id=run_id)
+    state = AgentRunState.model_validate(raw_state) if isinstance(raw_state, dict) else AgentRunState(run_id=run_id, project_id=str(frame.get("project_id") or "default_project"))
+    executor = DynamicToolExecutor(run_id=run_id, project_id=state.project_id)
+    args: dict[str, Any] = {
+        "scene_id": scene_id,
+        "shot_id": shot_id,
+        "frame_id": str(frame.get("frame_id") or f"{shot_id}_FRM"),
+        "prompt": str(frame.get("prompt") or req.reviewer_note or f"Storyboard frame for {shot_id}"),
+        "constraint_note": req.reviewer_note,
+    }
+    if req.image_style:
+        args["image_style"] = req.image_style
+    if req.model_name:
+        args["model_name"] = req.model_name
+    result = await executor.execute("generate_or_regen_frame", args, state)
     return {
         "run_id": run_id,
         "shot_id": shot_id,
-        "image_style": style_key,
-        "model_name": req.model_name,
-        "status": "draft",
-        "uri": f"/runs/{run_id}/agent/artifacts/{out_path.name}",
-        "generation_metadata": meta,
+        "scene_id": scene_id,
+        "frame_id": result.get("frame_id"),
+        "revision": result.get("revision"),
+        "status": result.get("status"),
+        "image_url": result.get("image_url"),
+        "critic": result.get("critic"),
+        "defect_reason": result.get("defect_reason"),
     }
 
 
 @router.post("/shots/{shot_id}/approve")
-def approve_shot(run_id: str, shot_id: str):
-    """Mark a single Phase 2 shot as approved."""
-    return {
-        "run_id": run_id,
-        "shot_id": shot_id,
-        "status": "approved",
+async def approve_shot(run_id: str, shot_id: str):
+    """Persist a human approval for a shot's current frame revision."""
+    from datetime import datetime
+
+    scene_id, scene_doc, frame = await _find_frame_by_shot(run_id, shot_id)
+    if frame is None:
+        raise HTTPException(status_code=404, detail=f"Shot {shot_id} not found for run {run_id}")
+    frame["status"] = "approved"
+    frame["human_review"] = {
+        "decision": "approved",
+        "note": "",
+        "reviewed_at": datetime.now(UTC).isoformat(),
     }
+    await _save_frame(run_id, scene_id, scene_doc, frame)
+    store = resolve_persistence_adapter()
+    await store.upsert_record(
+        namespace=f"frame_reviews:{run_id}",
+        record_id=str(frame.get("frame_id") or shot_id),
+        data={
+            "frame_id": frame.get("frame_id"),
+            "shot_id": shot_id,
+            "scene_id": scene_id,
+            "decision": "approved",
+            "note": "",
+        },
+    )
+    return {"run_id": run_id, "shot_id": shot_id, "scene_id": scene_id, "frame_id": frame.get("frame_id"), "status": "approved", "revision": frame.get("revision")}
+
+
+@router.post("/shots/{shot_id}/review")
+async def review_shot(run_id: str, shot_id: str, req: ShotReviewRequest):
+    """Persist a human approve/reject decision for a shot."""
+    from datetime import datetime
+
+    decision = req.decision.strip().lower()
+    if decision not in {"approved", "rejected"}:
+        raise HTTPException(status_code=400, detail="decision must be 'approved' or 'rejected'")
+    scene_id, scene_doc, frame = await _find_frame_by_shot(run_id, shot_id)
+    if frame is None:
+        raise HTTPException(status_code=404, detail=f"Shot {shot_id} not found for run {run_id}")
+    frame["status"] = decision
+    frame["human_review"] = {
+        "decision": decision,
+        "note": req.note,
+        "reviewed_at": datetime.now(UTC).isoformat(),
+    }
+    await _save_frame(run_id, scene_id, scene_doc, frame)
+    store = resolve_persistence_adapter()
+    await store.upsert_record(
+        namespace=f"frame_reviews:{run_id}",
+        record_id=str(frame.get("frame_id") or shot_id),
+        data={
+            "frame_id": frame.get("frame_id"),
+            "shot_id": shot_id,
+            "scene_id": scene_id,
+            "decision": decision,
+            "note": req.note,
+            "defect_reason": req.note,
+        },
+    )
+    return {"run_id": run_id, "shot_id": shot_id, "scene_id": scene_id, "frame_id": frame.get("frame_id"), "status": decision, "revision": frame.get("revision")}
+

@@ -1,40 +1,67 @@
 from __future__ import annotations
 
 import shutil
-from pathlib import Path
 from typing import Any
 
-from previs.agents.unified_pipeline import summarize_asset_gates
-from previs.services.artifact_store import BASE_DATA_DIR, validate_safe_id
+from previs.agents.asset_bible import load_bible
+from previs.agents.validation.gates import gate_engine
+from previs.config.runtime_paths import get_runtime_paths
+from previs.services.artifact_store import validate_safe_id
+
+GATES = ["evidence", "dimensional", "multi_view", "geometry", "material", "domain", "physics", "export"]
 
 
 def check_all_gates(run_id: str) -> dict[str, Any]:
-    """Returns a unified pass/fail matrix across evidence, dimensional, multi_view, geometry, and physics."""
+    """Return a unified approval-gate matrix for a run.
+
+    Evaluates every asset through the single GateEngine at approval stage
+    (without mutating stored reports) and honours bible waivers.
+    """
+
     validate_safe_id(run_id, "run_id")
-    summary = summarize_asset_gates(run_id)
-    gates = ["evidence", "dimensional", "multi_view", "geometry", "physics"]
-    failed_by_gate: dict[str, int] = {g: 0 for g in gates}
-    for f in summary.get("failed_gates", []):
-        g = f.get("gate")
-        if g in failed_by_gate:
-            failed_by_gate[g] += 1
+    bible = load_bible(run_id)
+    if not bible:
+        return {
+            "run_id": run_id,
+            "present": False,
+            "phase_status": None,
+            "total_assets": 0,
+            "approved_count": 0,
+            "failed_counts_by_gate": {g: 0 for g in GATES},
+            "all_gates_green": False,
+        }
+    failed_by_gate: dict[str, int] = {g: 0 for g in GATES}
+    approval_failed: list[dict[str, Any]] = []
+    for asset in bible.assets:
+        reports = gate_engine.evaluate(asset, stage="approval", run_id=run_id, waivers=bible.waivers, replace=False)
+        for report in reports:
+            if not report.passed and not report.waived:
+                if report.gate in failed_by_gate:
+                    failed_by_gate[report.gate] += 1
+                approval_failed.append(
+                    {"asset_id": asset.identity.asset_id, "gate": report.gate, "defects": report.defects}
+                )
     return {
         "run_id": run_id,
-        "present": summary.get("present", False),
-        "phase_status": summary.get("phase_status"),
-        "total_assets": summary.get("total_assets", 0),
-        "approved_count": summary.get("approved_count", 0),
+        "present": True,
+        "phase_status": bible.phase_status,
+        "total_assets": len(bible.assets),
+        "approved_count": sum(1 for a in bible.assets if a.status == "approved"),
         "failed_counts_by_gate": failed_by_gate,
-        "all_gates_green": all(v == 0 for v in failed_by_gate.values()) and summary.get("total_assets", 0) > 0,
+        "approval_failed_gates": approval_failed,
+        "approval_all_passed": not approval_failed,
+        "all_gates_green": not approval_failed and len(bible.assets) > 0,
     }
 
 
 def reset_run_artifacts(run_id: str) -> dict[str, Any]:
-    """Safely wipes all persisted run artifacts (bible, geometry, cad, audit, state) under BASE_DATA_DIR."""
+    """Safely wipe persisted run artefacts under the configured data root."""
+
     validate_safe_id(run_id, "run_id")
-    target = (BASE_DATA_DIR / run_id).resolve()
-    if not str(target).startswith(str(BASE_DATA_DIR.resolve())):
-        raise ValueError(f"Refusing to delete path outside BASE_DATA_DIR: {target}")
+    base = get_runtime_paths().root.resolve()
+    target = (base / run_id).resolve()
+    if base not in target.parents and target != base:
+        raise ValueError(f"Refusing to delete path outside data root: {target}")
     existed = target.exists()
     if existed:
         shutil.rmtree(target)

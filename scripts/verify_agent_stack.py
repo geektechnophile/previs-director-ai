@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from previs.agents.controller import AgentController
 from previs.agents.health import check_agent_health
 from previs.agents.llm_planner import model_driven_planner
@@ -13,7 +15,7 @@ from previs.agents.replay import build_agent_replay, reset_agent_run
 
 
 async def _run_stack_checks(run_id: str, project_id: str) -> dict[str, Any]:
-    health_before = await check_agent_health(run_id=run_id)
+    health_before = check_agent_health(run_id=run_id)
     controller = AgentController(
         run_id=run_id,
         project_id=project_id,
@@ -27,7 +29,7 @@ async def _run_stack_checks(run_id: str, project_id: str) -> dict[str, Any]:
             "default_frame_count": 2,
         }
     )
-    health_after = await check_agent_health(run_id=run_id)
+    health_after = check_agent_health(run_id=run_id)
     metrics = await load_agent_run_metrics(run_id=run_id)
     replay = await build_agent_replay(run_id=run_id)
     await reset_agent_run(run_id=run_id)
@@ -51,7 +53,7 @@ def main() -> None:
     existing_pp = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = f"{src_dir}:{existing_pp}" if existing_pp else src_dir
 
-    test_file = repo_root / "tests" / "test_previs_agent_loop.py"
+    test_file = repo_root / "tests" / "test_dynamic_agent_loop.py"
     pytest_cmd = [sys.executable, "-m", "pytest", "-q", str(test_file)]
     proc = subprocess.run(pytest_cmd, cwd=str(repo_root), env=env, capture_output=True, text=True)
 
