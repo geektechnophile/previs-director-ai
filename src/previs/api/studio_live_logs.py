@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from fastapi import APIRouter
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
+
+from previs.api.studio_static import studio_index_response
 
 router = APIRouter(tags=["Studio UI"])
 
@@ -1257,8 +1259,10 @@ try { stgRenderTabs(); } catch (e) {}
 """
 
 @router.get("/studio", response_class=HTMLResponse)
-async def studio_ui() -> HTMLResponse:
-    return HTMLResponse(content=STUDIO_HTML)
+async def studio_ui() -> Response:
+    # React build when present (frontend/dist or packaged studio_dist);
+    # legacy inline page otherwise.
+    return studio_index_response() or HTMLResponse(content=STUDIO_HTML)
 
 
 _LATEST_SYS_METRICS = {

@@ -1,5 +1,7 @@
 from fastapi import APIRouter
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
+
+from previs.api.studio_static import studio_index_response
 
 router = APIRouter()
 
@@ -339,5 +341,7 @@ renderTabs();
 
 
 @router.get("/studio/stages", response_class=HTMLResponse)
-async def studio_stages_page() -> HTMLResponse:
-    return HTMLResponse(STAGES_HTML)
+async def studio_stages_page() -> Response:
+    # The React Studio is a single-page app; the stages inspector is a
+    # section of it. Serve the SPA entry when built, legacy page otherwise.
+    return studio_index_response() or HTMLResponse(STAGES_HTML)

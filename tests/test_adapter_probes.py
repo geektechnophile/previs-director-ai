@@ -99,8 +99,15 @@ def test_health_includes_live_adapters(client, mock_services):
 def test_studio_shows_adapter_status_panel(client):
     res = client.get("/studio")
     assert res.status_code == 200
-    assert 'id="adapterStatus"' in res.text
-    assert "refreshAdapterStatus" in res.text
+    from previs.api.studio_static import studio_dist_dir
+
+    if studio_dist_dir() is not None:
+        # React build: adapter chips are rendered by the SPA (bundle markers
+        # are asserted in tests/test_studio_react.py).
+        assert 'id="root"' in res.text
+    else:
+        assert 'id="adapterStatus"' in res.text
+        assert "refreshAdapterStatus" in res.text
 
 
 def test_capabilities_live_probe_reports_offline_honestly():

@@ -7,6 +7,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from previs.api.app import app
+from previs.api.studio_static import studio_dist_dir
+
+
+def _react_build_present() -> bool:
+    return studio_dist_dir() is not None
 
 SCRIPT = (
     "EXT. NEON ELEVATED STATION - NIGHT\n"
@@ -50,8 +55,13 @@ def test_frame_records_carry_camera_plan(client, monkeypatch):
 def test_studio_renders_camera_and_evidence(client):
     res = client.get("/studio")
     assert res.status_code == 200
-    assert "f.camera" in res.text  # camera line in frame cards
-    assert "evById" in res.text  # evidence block in asset cards
+    if _react_build_present():
+        # React build is served; legacy inline markup is replaced.
+        assert 'id="root"' in res.text
+        assert "/studio-assets/" in res.text
+    else:
+        assert "f.camera" in res.text  # camera line in frame cards
+        assert "evById" in res.text  # evidence block in asset cards
 
 
 def test_evidence_visible_in_assets_payload(client, monkeypatch):
@@ -91,10 +101,14 @@ def test_evidence_visible_in_assets_payload(client, monkeypatch):
 def test_studio_is_single_workflow_with_stages_inspector(client):
     res = client.get("/studio")
     assert res.status_code == 200
-    assert "Stage outputs (inspector)" in res.text
-    assert 'id="stgRunId"' in res.text
-    assert res.text.count('id="runId"') == 1  # no duplicate-id collisions after merge
-    assert "Load sample screenplay" in res.text
-    assert 'id="progressBar"' in res.text
-    # Legacy standalone inspector URL still works for existing bookmarks.
+    if _react_build_present():
+        # The React SPA contains the merged workflow incl. stages inspector.
+        assert 'id="root"' in res.text
+    else:
+        assert "Stage outputs (inspector)" in res.text
+        assert 'id="stgRunId"' in res.text
+        assert res.text.count('id="runId"') == 1  # no duplicate-id collisions after merge
+        assert "Load sample screenplay" in res.text
+        assert 'id="progressBar"' in res.text
+    # Standalone inspector URL still works for existing bookmarks.
     assert client.get("/studio/stages").status_code == 200

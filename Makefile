@@ -1,7 +1,7 @@
 PYTHON ?= python3
 PYTEST ?= pytest
 
-.PHONY: help test lint demo verify-claims up down
+.PHONY: help test lint demo verify-claims up down ui-install ui-dev ui-build
 
 help:
 	@echo "Available targets:"
@@ -11,6 +11,9 @@ help:
 	@echo "  make verify-claims  - Verify README/capability-matrix claims against the capability registry"
 	@echo "  make up             - Start the single-service Docker Compose studio"
 	@echo "  make down           - Stop Docker Compose services"
+	@echo "  make ui-install     - Install React Studio dependencies (frontend/)"
+	@echo "  make ui-dev         - Vite dev server for the React Studio (:5173, proxies API)"
+	@echo "  make ui-build       - Type-check + build the React Studio into frontend/dist"
 
 test:
 	$(PYTEST) -q
@@ -31,3 +34,12 @@ up:
 
 down:
 	docker compose down
+
+ui-install:
+	cd frontend && npm install
+
+ui-dev:
+	cd frontend && npm run dev
+
+ui-build:
+	cd frontend && npm run build

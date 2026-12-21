@@ -1,3 +1,12 @@
+# --- Stage 1: build the React Studio (frontend/) -------------------------
+FROM node:22-alpine AS frontend-build
+WORKDIR /build
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
+# --- Stage 2: Python runtime ----------------------------------------------
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -21,6 +30,9 @@ RUN pip install --no-cache-dir --upgrade pip && \
 
 COPY scripts ./scripts
 COPY tests ./tests
+
+# Built React Studio, served by FastAPI at /studio (assets at /studio-assets/).
+COPY --from=frontend-build /build/dist ./src/previs/api/studio_dist
 
 RUN mkdir -p /data/previs && useradd --create-home appuser && chown -R appuser:appuser /data /app
 USER appuser
