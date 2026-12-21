@@ -21,6 +21,16 @@ def _decision(
     )
 
 
+def _generation_extras(obs: dict[str, Any]) -> dict[str, Any]:
+    """Carry per-run rendering choices (model/backend) into frame actions."""
+
+    extras: dict[str, Any] = {}
+    for key in ("model_name", "image_backend"):
+        if obs.get(key):
+            extras[key] = obs[key]
+    return extras
+
+
 async def default_dynamic_planner(state: AgentRunState, obs: dict[str, Any]) -> AgentDecision:
     """Deterministic director used as the reliable prototype fallback.
 
@@ -44,6 +54,7 @@ async def default_dynamic_planner(state: AgentRunState, obs: dict[str, Any]) -> 
                 "frame_id": frame_id,
                 "constraint_note": notes,
                 "prompt": f"{scene_id} {shot_id}: {notes}",
+                **_generation_extras(obs),
             },
             f"Regenerate rejected frame {frame_id}",
             f"Detected rejected frame {frame_id}; prioritizing regeneration.",
@@ -90,6 +101,7 @@ async def default_dynamic_planner(state: AgentRunState, obs: dict[str, Any]) -> 
                     "constraint_note": defect,
                     "prompt": str(frame.get("prompt") or f"Storyboard frame {frame_id}"),
                     "image_style": obs.get("image_style", "storyboard"),
+                    **_generation_extras(obs),
                 },
                 f"Regenerate critic-flagged frame {frame_id}",
                 f"Visual critic flagged {frame_id}: {defect}",
@@ -107,6 +119,7 @@ async def default_dynamic_planner(state: AgentRunState, obs: dict[str, Any]) -> 
                     "frame_id": fid,
                     "prompt": str(shot.get("compiled_prompt") or f"Storyboard frame {fid}"),
                     "image_style": obs.get("image_style", "storyboard"),
+                    **_generation_extras(obs),
                 },
                 f"Render storyboard frame {fid}",
                 f"Shot {shot.get('shot_id')} ({fid}) needs a storyboard frame.",

@@ -24,6 +24,8 @@ from previs.agents.controller import AgentController
 from previs.agents.events_stream import AgentEventsQueryReport, query_agent_events
 from previs.agents.health import AgentStackHealth, check_agent_health
 from previs.agents.llm_planner import model_driven_planner
+from previs.agents.planner import default_dynamic_planner
+from previs.config.settings import settings as _settings
 from previs.agents.metrics import AgentRunMetrics, load_agent_run_metrics
 from previs.agents.overview import AgentRunOverview, build_agent_run_overview
 from previs.agents.replay import AgentReplayReport, build_agent_replay, reset_agent_run
@@ -35,12 +37,21 @@ router = APIRouter(prefix="/runs/{run_id}/agent", tags=["agent"])
 batch_router = APIRouter(prefix="/agent/batch", tags=["agent-batch"])
 
 
+def _planner_for_request():
+    """Deterministic planner by default; LLM only when PLANNER_BACKEND=llm."""
+
+    if (_settings.planner_backend or "deterministic").strip().lower() == "llm":
+        return model_driven_planner
+    return default_dynamic_planner
+
+
 class AgentStartRequest(BaseModel):
     project_id: str | None = None
     goal: str | None = None
     screenplay_text: str | None = None
     image_style: str | None = None
     model_name: str | None = None
+    image_backend: str | None = None
     default_frame_count: int = Field(default=2, ge=1, le=12)
     max_steps: int = Field(default=8, ge=1, le=200)
     max_budget_usd: float = Field(default=1.0, ge=0.0, le=50.0)
@@ -80,7 +91,7 @@ async def run_agent_loop(run_id: str, req: AgentStartRequest) -> AgentStepResult
         project_id=project_id,
         max_steps=req.max_steps,
         max_budget_usd=req.max_budget_usd,
-        planner=model_driven_planner,
+        planner=_planner_for_request(),
     )
     initial_args: dict[str, Any] = {}
     if req.screenplay_text:
@@ -90,6 +101,8 @@ async def run_agent_loop(run_id: str, req: AgentStartRequest) -> AgentStepResult
             initial_args["image_style"] = req.image_style
         if req.model_name:
             initial_args["model_name"] = req.model_name
+    if req.image_backend:
+        initial_args["image_backend"] = req.image_backend
 
     result = await controller.run_loop(goal=req.goal, initial_args=initial_args or None)
     record_agent_run_audit(
@@ -113,7 +126,7 @@ async def step_agent_once(run_id: str, req: AgentStartRequest) -> AgentStepResul
         project_id=project_id,
         max_steps=max(req.max_steps, 1),
         max_budget_usd=req.max_budget_usd,
-        planner=model_driven_planner,
+        planner=_planner_for_request(),
     )
     initial_args: dict[str, Any] = {}
     if req.screenplay_text:
@@ -123,6 +136,8 @@ async def step_agent_once(run_id: str, req: AgentStartRequest) -> AgentStepResul
             initial_args["image_style"] = req.image_style
         if req.model_name:
             initial_args["model_name"] = req.model_name
+    if req.image_backend:
+        initial_args["image_backend"] = req.image_backend
     result = await controller.run_step(goal=req.goal, initial_args=initial_args or None)
     record_agent_run_audit(
         run_id=run_id,
@@ -281,6 +296,7 @@ class ShotRegenRequest(BaseModel):
     reviewer_note: str = ""
     image_style: str | None = None
     model_name: str | None = None
+    image_backend: str | None = None
 
 
 class ShotReviewRequest(BaseModel):
@@ -300,7 +316,7 @@ async def regenerate_shot(run_id: str, shot_id: str, req: ShotRegenRequest):
     store = resolve_persistence_adapter()
     raw_state = await store.get_record(namespace="agent_runs", record_id=run_id)
     state = AgentRunState.model_validate(raw_state) if isinstance(raw_state, dict) else AgentRunState(run_id=run_id, project_id=str(frame.get("project_id") or "default_project"))
-    executor = DynamicToolExecutor(run_id=run_id, project_id=state.project_id)
+    executor = DynamicToolExecutor(run_id=run_id, project_id=state.project_id, image_backend=req.image_backend, model_name=req.model_name)
     args: dict[str, Any] = {
         "scene_id": scene_id,
         "shot_id": shot_id,

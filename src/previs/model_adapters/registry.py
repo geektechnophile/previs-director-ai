@@ -225,10 +225,14 @@ class ComfyUIHttpAdapter:
 class LocalPlaceholderAdapter:
     """Explicit demo placeholder adapter (never marked as real AI output)."""
 
-    def __init__(self) -> None:
+    def __init__(self, fallback_reason: str | None = None, requested_backend: str | None = None) -> None:
         self.adapter_name = "local_placeholder"
         self.model_id = "pillow_card_stub"
         self.is_placeholder = True
+        # Set when a real backend was requested but unavailable; surfaced in
+        # render metadata so the substitution is impossible to miss.
+        self.fallback_reason = fallback_reason
+        self.requested_backend = requested_backend
 
     def health_check(self) -> bool:
         return True
@@ -283,7 +287,7 @@ class LocalPlaceholderAdapter:
         for j, line in enumerate(textwrap.wrap(excerpt, width=92)[:3]):
             draw.text((36, height - 88 + j * 30), line, fill=(225, 232, 245), font=small)
         checksum = atomic_write_bytes(out_path, _png_bytes(img))
-        return {
+        meta: dict[str, Any] = {
             "adapter": self.adapter_name,
             "model_id": self.model_id,
             "live_backend": False,
@@ -293,6 +297,10 @@ class LocalPlaceholderAdapter:
             "checksum_sha256": checksum,
             "elapsed_ms": 1.0,
         }
+        if self.fallback_reason:
+            meta["fallback_reason"] = self.fallback_reason
+            meta["requested_backend"] = self.requested_backend or "comfyui"
+        return meta
 
 
 def _png_bytes(img) -> bytes:
@@ -305,11 +313,15 @@ def _png_bytes(img) -> bytes:
 def resolve_image_adapter(adapter_override: str | None = None, strict: bool | None = None) -> ImageAdapter:
     """Resolve an image adapter without pretending unavailable services ran.
 
-    Default prototype profile: explicit placeholder. Set
-    ``PREVIS_IMAGE_BACKEND=comfyui`` (and optionally
-    ``settings.require_real_image_backend=True``) to require ComfyUI.
+    Resolution order: per-request ``adapter_override`` > ``PREVIS_IMAGE_BACKEND``
+    > settings. When ComfyUI was *explicitly* requested (per-request override
+    or env var) but is unreachable, this raises loudly instead of silently
+    substituting placeholder cards — the user explicitly asked for real
+    generation. Substitution only happens for the implicit settings default,
+    and then the placeholder carries a ``fallback_reason`` in its metadata.
     """
     strict_mode = settings.require_real_image_backend if strict is None else strict
+    explicitly_requested = bool(adapter_override or os.getenv("PREVIS_IMAGE_BACKEND"))
     backend_raw = (
         adapter_override
         or os.getenv("PREVIS_IMAGE_BACKEND")
@@ -325,9 +337,14 @@ def resolve_image_adapter(adapter_override: str | None = None, strict: bool | No
     if backend in {"comfyui", "comfyui_http"}:
         adapter = ComfyUIHttpAdapter()
         if not adapter.health_check():
-            if strict_mode:
-                raise AdapterUnavailableError(f"ComfyUI unreachable at {adapter.base_url} (strict mode enabled)")
-            return LocalPlaceholderAdapter()
+            reason = (
+                f"ComfyUI unreachable at {adapter.base_url} "
+                "(set COMFYUI_URL or settings.image_endpoint_url to your ComfyUI address, "
+                "e.g. http://127.0.0.1:8188 on the same host or http://host.docker.internal:8188 from a container)"
+            )
+            if strict_mode or explicitly_requested:
+                raise AdapterUnavailableError(reason)
+            return LocalPlaceholderAdapter(fallback_reason=reason, requested_backend="comfyui")
         return adapter
     if backend == "gemini":
         raise AdapterUnavailableError("Gemini image adapter is not implemented in this codebase; configure ComfyUI or placeholder")

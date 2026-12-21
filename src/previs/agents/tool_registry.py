@@ -50,7 +50,7 @@ TOOL_SPECS: dict[str, ToolSpec] = {
         "Render or regenerate one storyboard frame and run the visual critic.",
         "GenerationAgent",
         required_args=("scene_id", "shot_id", "frame_id", "prompt"),
-        optional_args=("constraint_note", "image_style", "model_name"),
+        optional_args=("constraint_note", "image_style", "model_name", "image_backend"),
         estimated_cost_usd=0.015,
         timeout_s=300.0,
         max_retries=0,

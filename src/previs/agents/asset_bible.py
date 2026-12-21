@@ -111,7 +111,7 @@ ANGLE_VIEW_HINTS: dict[str, str] = {
 }
 
 
-def render_master_sheet(run_id: str, asset: UniversalAsset, image_style: str, model_name: str | None = None) -> UniversalAsset:
+def render_master_sheet(run_id: str, asset: UniversalAsset, image_style: str, model_name: str | None = None, adapter_override: str | None = None, raise_on_unavailable: bool = False) -> UniversalAsset:
     """Render versioned per-angle master sheets for one asset.
 
     Each mandatory angle (see governance_schema) is rendered separately into
@@ -142,8 +142,10 @@ def render_master_sheet(run_id: str, asset: UniversalAsset, image_style: str, mo
 
     adapter = None
     try:
-        adapter = resolve_image_adapter()
+        adapter = resolve_image_adapter(adapter_override=adapter_override)
     except AdapterUnavailableError as exc:
+        if raise_on_unavailable:
+            raise
         asset.status = "failed"
         asset.reviewer_note = f"Render failed: {exc}"
         run_all_validation_gates(asset, stage="render", run_id=run_id)

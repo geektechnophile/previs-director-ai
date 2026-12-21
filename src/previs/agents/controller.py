@@ -22,6 +22,7 @@ from previs.agents.tool_registry import (
     compute_actual_tool_cost_usd,
     validate_tool_call,
 )
+from previs.model_adapters.registry import AdapterUnavailableError
 from previs.agents.workers import (
     ContinuityAuditorWorker,
     RenderRouterWorker,
@@ -74,10 +75,20 @@ async def execute_with_retry_and_timeout(coro_factory, timeout_s: float = 120.0,
 class DynamicToolExecutor:
     """Executes specialist workers against the canonical SQLite store."""
 
-    def __init__(self, run_id: str, project_id: str) -> None:
+    def __init__(
+        self,
+        run_id: str,
+        project_id: str,
+        image_backend: str | None = None,
+        model_name: str | None = None,
+    ) -> None:
         validate_safe_id(run_id, "run_id")
         self.run_id = run_id
         self.project_id = project_id
+        # Per-run rendering defaults (Studio model/backend picks). Action-level
+        # arguments override these.
+        self.image_backend = image_backend
+        self.model_name = model_name
         self.parser = ScreenplayParserWorker()
         self.router = RenderRouterWorker()
         self.critic = VisualCriticWorker()
@@ -272,7 +283,8 @@ class DynamicToolExecutor:
                 negative_prompt=neg_prompt,
                 reference_image_path=ref_png_path,
                 denoise=0.65,
-                model_name=arguments.get("model_name") if isinstance(arguments, dict) else None,
+                adapter_override=arguments.get("image_backend") or self.image_backend,
+                model_name=arguments.get("model_name") or self.model_name,
             )
             # Visual criticism: VLM primary when enabled, Pillow validity
             # checks always. Runs off the event loop.
@@ -291,6 +303,7 @@ class DynamicToolExecutor:
                 "artifact_path": str(out_path),
                 "image_url": image_url,
                 "render_meta": render_meta,
+                "image_backend_requested": arguments.get("image_backend") or self.image_backend,
                 "critic": critic_result,
                 "defect_reason": defect,
                 "camera_route": {
@@ -466,7 +479,7 @@ class AgentController:
 
         obs = await self.tools.execute("inspect_run_state", {}, state)
         if initial_args:
-            for key in ("screenplay_text", "default_frame_count", "image_style", "model_name"):
+            for key in ("screenplay_text", "default_frame_count", "image_style", "model_name", "image_backend"):
                 if initial_args.get(key) not in (None, ""):
                     obs[key] = initial_args[key]
         try:
@@ -536,6 +549,24 @@ class AgentController:
                 max_retries=int(spec.max_retries),
                 backoff_s=float(settings.tool_retry_backoff_s),
             )
+        except AdapterUnavailableError as exc:
+            # Requested image backend (e.g. ComfyUI) is unreachable. Stop the
+            # run loudly instead of silently rendering placeholder cards.
+            msg = f"Image backend unavailable: {exc}"
+            state.history.append(
+                AgentStepRecord(
+                    step_number=state.step_count,
+                    phase="evaluate",
+                    decision=decision,
+                    observation_summary=obs,
+                    tool_output={"error": msg, "backend_error": True},
+                    cost_delta_usd=0.0,
+                    error=msg,
+                )
+            )
+            state.last_error = msg
+            state.status = "backend_unavailable"
+            return decision, {"error": msg, "backend_error": True}, 0.0
         except Exception as exc:
             state.history.append(
                 AgentStepRecord(
@@ -588,12 +619,21 @@ class AgentController:
         )
         return decision, tool_out, cost_delta
 
+    def _apply_initial_render_defaults(self, initial_args: dict[str, Any] | None) -> None:
+        if not initial_args:
+            return
+        if initial_args.get("image_backend"):
+            self.tools.image_backend = str(initial_args["image_backend"])
+        if initial_args.get("model_name"):
+            self.tools.model_name = str(initial_args["model_name"])
+
     async def run_step(
         self, goal: str | None = None, initial_args: dict[str, Any] | None = None
     ) -> AgentStepResult:
         """Execute exactly one planner decision (used by POST /step)."""
 
         state = await self.load_or_init_state(goal=goal)
+        self._apply_initial_render_defaults(initial_args)
         if state.status in {"completed", "failed"}:
             return self._result(state, steps_executed=0)
         state.status = "running"
@@ -608,6 +648,7 @@ class AgentController:
     async def run_loop(self, goal: str | None = None, initial_args: dict[str, Any] | None = None) -> AgentStepResult:
         started_at = time.monotonic()
         state = await self.load_or_init_state(goal=goal)
+        self._apply_initial_render_defaults(initial_args)
         state.status = "running"
         steps_this_call = 0
 

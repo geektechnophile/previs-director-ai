@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from previs.agents.asset_bible import (
@@ -16,6 +16,7 @@ from previs.agents.asset_bible import (
 from previs.agents.validation.gates import gate_engine
 from previs.domain.models.asset import AssetBible, AssetIdentity, UniversalAsset
 from previs.domain.models.evidence import EvidenceSource, TrackedProperty
+from previs.model_adapters.registry import AdapterUnavailableError
 from previs.services.artifact_store import resolve_contained_path, validate_safe_id
 from previs.services.job_queue import job_queue
 
@@ -54,11 +55,16 @@ class ExtractAssetsRequest(BaseModel):
     image_style: str = "storyboard"
     generate_sheets: bool = True
     async_job: bool = False
+    # "comfyui" (or "placeholder"). When ComfyUI is explicitly requested but
+    # unreachable, the endpoint returns 502 instead of placeholder sheets.
+    image_backend: str | None = None
 
 
 class RegenerateAssetRequest(BaseModel):
     reviewer_note: str | None = None
     image_style: str | None = None
+    model_name: str | None = None
+    image_backend: str | None = None
 
 
 class ApproveAssetRequest(BaseModel):
@@ -113,16 +119,34 @@ def extract_and_generate_assets(run_id: str, req: ExtractAssetsRequest) -> dict[
             screenplay_text=req.screenplay_text,
             image_style=req.image_style,
         )
+        backend_failure: str | None = None
         if req.generate_sheets:
             for asset in bible.assets:
                 wait_if_paused(run_id)
                 try:
-                    render_master_sheet(run_id=run_id, asset=asset, image_style=req.image_style, model_name=req.model_name)
+                    render_master_sheet(
+                        run_id=run_id,
+                        asset=asset,
+                        image_style=req.image_style,
+                        model_name=req.model_name,
+                        adapter_override=req.image_backend,
+                        raise_on_unavailable=True,
+                    )
+                except AdapterUnavailableError as exc:
+                    # Requested backend is unavailable: do NOT mask this as a
+                    # rendered sheet. Record it and surface a 502 below.
+                    asset.status = "failed"
+                    asset.reviewer_note = f"Image backend unavailable: {exc}"
+                    backend_failure = str(exc)
                 except Exception as exc:
                     asset.status = "failed"
                     asset.reviewer_note = f"Render failed: {exc}"
                 save_bible(bible)
-        return bible.model_dump()
+        payload = bible.model_dump()
+        if backend_failure:
+            payload["backend_error"] = f"Image backend unavailable: {backend_failure}"
+            payload["requested_backend"] = req.image_backend or "comfyui"
+        return payload
 
     if req.async_job:
         async def _job_coro(job) -> dict[str, Any]:
@@ -131,7 +155,17 @@ def extract_and_generate_assets(run_id: str, req: ExtractAssetsRequest) -> dict[
         job = job_queue.submit(run_id=run_id, job_type="phase1_extract_and_generate", coro_factory=_job_coro)
         return {"queued": True, "job": job.model_dump()}
 
-    return _run_sync()
+    payload = _run_sync()
+    if payload.get("backend_error"):
+        return JSONResponse(
+            status_code=502,
+            content={
+                "detail": payload["backend_error"],
+                "requested_backend": payload.get("requested_backend"),
+                "assets": payload.get("assets", []),
+            },
+        )
+    return payload
 
 
 @router.get("")
@@ -189,7 +223,17 @@ def regenerate_asset(run_id: str, asset_id: str, req: RegenerateAssetRequest) ->
     )
     if asset.status == "approved":
         asset.status = "awaiting_approval"
-    render_master_sheet(run_id=run_id, asset=asset, image_style=style)
+    try:
+        render_master_sheet(
+            run_id=run_id,
+            asset=asset,
+            image_style=style,
+            model_name=req.model_name,
+            adapter_override=req.image_backend,
+            raise_on_unavailable=True,
+        )
+    except AdapterUnavailableError as exc:
+        raise HTTPException(status_code=502, detail=f"Image backend unavailable: {exc}") from exc
     bible.phase_status = "awaiting_asset_approval" if not bible.all_approved() else "approved"
     save_bible(bible)
     return {"regenerated": True, "asset": asset.model_dump(), "phase_status": bible.phase_status}

@@ -248,6 +248,10 @@ STUDIO_HTML = """<!DOCTYPE html>
         <option value="flux-1-schnell" selected>Model: FLUX.1 schnell (Fast 4-step)</option>
         <option value="z-image-turbo">Model: Z-Image Turbo (BF16)</option>
       </select>
+      <select id="imageBackend" title="Which image generator Phase 1/2 actually call. ComfyUI requires a reachable ComfyUI server (COMFYUI_URL, default http://host.docker.internal:8188); if it is unreachable the run fails loudly instead of drawing placeholder cards.">
+        <option value="comfyui" selected>Backend: ComfyUI (live AI generation)</option>
+        <option value="placeholder">Backend: Placeholder cards (offline demo, no AI)</option>
+      </select>
       <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#94a3b8;">
         <input id="autoPoll" type="checkbox" checked /> Live Auto-Poll (1.5s)
       </label>
@@ -532,10 +536,17 @@ Mara grabs the gold neural drive as a security drone descends.</textarea>
           screenplay_text: document.getElementById("screenplayText").value,
           image_style: document.getElementById("imageStyle").value,
         model_name: document.getElementById("modelName").value,
+          image_backend: document.getElementById("imageBackend").value,
           generate_sheets: true
         })
       });
       const data = await res.json();
+      clearInterval(_timer);
+      if (!res.ok) {
+        renderAssets(data);
+        msg.textContent = `Phase 1 FAILED (${res.status}): ${data.detail || "image backend unavailable"}. Make sure ComfyUI is running and COMFYUI_URL points at it, or choose the Placeholder backend.`;
+        return;
+      }
       renderAssets(data);
       msg.textContent = `Phase 1 done: ${data.assets?.length || 0} master sheets ready for HITL approval.`;
     }
@@ -561,10 +572,15 @@ Mara grabs the gold neural drive as a security drone descends.</textarea>
       await fetch(`/runs/${encodeURIComponent(runId)}/assets/${encodeURIComponent(assetId)}/regenerate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reviewer_note: note, image_style: document.getElementById("imageStyle").value, model_name: document.getElementById("modelName").value })
-      });
+        body: JSON.stringify({ reviewer_note: note, image_style: document.getElementById("imageStyle").value, model_name: document.getElementById("modelName").value, image_backend: document.getElementById("imageBackend").value })
+      }).then(async (r) => {
+        if (!r.ok) {
+          const d = await r.json().catch(() => ({}));
+          document.getElementById("statusMsg").textContent = `Regeneration FAILED (${r.status}): ${d.detail || "image backend unavailable"}`;
+          throw new Error("regen failed");
+        }
+      }).catch(() => {});
       await refreshAssets();
-      document.getElementById("statusMsg").textContent = `Regenerated ${assetId}`;
     }
 
     async function regenShot(shotId) {
@@ -580,11 +596,16 @@ Mara grabs the gold neural drive as a security drone descends.</textarea>
         _msg.textContent = `Regenerating shot ${shotId}... (${_fmt(performance.now() - _t0)})`;
       }, 500);
       try {
-        await fetch(`/runs/${encodeURIComponent(runId)}/agent/shots/${encodeURIComponent(shotId)}/regenerate`, {
+        const _rres = await fetch(`/runs/${encodeURIComponent(runId)}/agent/shots/${encodeURIComponent(shotId)}/regenerate`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ reviewer_note: note, image_style: style, model_name: model })
+          body: JSON.stringify({ reviewer_note: note, image_style: style, model_name: model, image_backend: document.getElementById("imageBackend").value })
         });
+        if (!_rres.ok) {
+          const _d = await _rres.json().catch(() => ({}));
+          _msg.textContent = `Shot regeneration FAILED (${_rres.status}): ${_d.detail || "image backend unavailable"}`;
+          return;
+        }
       } finally {
         clearInterval(_timer);
         _msg.textContent = `Shot ${shotId} regenerated in ${_fmt(performance.now() - _t0)}`;
@@ -618,11 +639,17 @@ Mara grabs the gold neural drive as a security drone descends.</textarea>
           max_steps: parseInt(document.getElementById("maxSteps").value || "45", 10),
           max_budget_usd: parseFloat(document.getElementById("maxBudget").value || "2.0"),
           image_style: document.getElementById("imageStyle").value,
-        model_name: document.getElementById("modelName").value
+        model_name: document.getElementById("modelName").value,
+        image_backend: document.getElementById("imageBackend").value
         })
       });
       const data = await res.json();
-      msg.textContent = `Phase 2 finished: ${data.final_status} (${data.steps_executed} steps)`;
+      if (data.final_status === "backend_unavailable") {
+        const errTxt = (data.state && data.state.last_error) || data.last_error || "Requested image backend (ComfyUI) is unreachable";
+        msg.textContent = `Phase 2 stopped — image backend unavailable: ${errTxt}`;
+      } else {
+        msg.textContent = `Phase 2 finished: ${data.final_status} (${data.steps_executed} steps)`;
+      }
       await refreshAll();
     }
 
