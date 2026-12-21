@@ -10,8 +10,8 @@ from previs.agents.measurement import MeasurementAgent
 from previs.domain.models.asset import AssetIdentity, SceneOccurrence, UniversalAsset
 from previs.domain.models.evidence import EvidenceSource, TrackedProperty
 
-SLUG_RE = re.compile(r"^(?:INT\.|EXT\.|INT\./EXT\.|EXT\./INT\.|I/E\.)\s*(.+)$", re.IGNORECASE)
-SPEAKER_RE = re.compile(r"^([A-Z][A-Z0-9 _'\-]{0,34}?)(?:\s*\([^)]*\))?(?:\s*\(CONT'?D\))?$")
+SLUG_RE = re.compile(r"^(?:INT\./EXT\.|EXT\./INT\.|I/E\.|INT\.|EXT\.)\s*(.+)$", re.IGNORECASE)
+SPEAKER_RE = re.compile(r"^([A-Z][A-Z0-9 _'\-]{0,34}?)(?:\s*\([^)]*\))?(?:\s*\(CONT'?D\))?\s*\^?$")
 ANIMAL_WORDS = ("cat", "dog", "horse", "wolf", "dragon", "snake", "bird", "elephant", "lion", "tiger", "creature", "animal")
 PLANT_WORDS = ("tree", "plant", "flower", "forest plant", "vine")
 PROP_NOUNS = (
@@ -42,9 +42,13 @@ def _slug(text: str) -> str:
 
 
 def _normalise_name(text: str) -> str:
-    cleaned = re.sub(r"\s+", " ", text.strip().strip(".,:;!?\"'[]()"))
-    cleaned = re.sub(r"\s*\([^)]*\)\s*$", "", cleaned).strip()
-    cleaned = re.sub(r"\s*\(CONT'?D\)\s*$", "", cleaned, flags=re.IGNORECASE).strip()
+    cleaned = re.sub(r"\s+", " ", text.strip())
+    # Drop trailing parenthetical extensions — (V.O.), (CONT'D), (O.S.) —
+    # BEFORE punctuation stripping (stripping ')' first would leave a
+    # dangling "(Cont'D" fragment). Also drop the dual-dialogue caret.
+    cleaned = re.sub(r"\s*\([^)]*\)\s*\^?\s*$", "", cleaned).strip()
+    cleaned = cleaned.rstrip("^").strip()
+    cleaned = re.sub(r"\s+", " ", cleaned.strip(".,:;!?\"'[]()"))
     return cleaned.title()
 
 
@@ -249,7 +253,7 @@ class UniversalAssetExtractor:
                 if slug_match:
                     scene_idx += 1
                     current_scene = f"SC_{scene_idx:03d}"
-                    place = re.sub(r"\s*-\s*(DAY|NIGHT|DAWN|DUSK|CONTINUOUS|MORNING|EVENING).*?$", "", slug_match.group(1).strip(), flags=re.IGNORECASE).strip()
+                    place = re.sub(r"\s*(?:-|—|--)\s*(DAY|NIGHT|DAWN|DUSK|CONTINUOUS|MORNING|AFTERNOON|EVENING|GOLDEN HOUR|LATER).*?$", "", slug_match.group(1).strip(), flags=re.IGNORECASE).strip()
                     if place:
                         upsert(place, "environmental", "environment", current_scene, clean, "slugline_parser", 0.9)
                     idx += 1
