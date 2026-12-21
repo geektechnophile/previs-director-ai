@@ -1,0 +1,50 @@
+{
+  "local": {
+    "INFRA_PROVIDER": "local",
+    "INFRA_REGION": "local-default",
+    "INFRA_COMPUTE_PROFILE": "local_gpu",
+    "INFRA_OBJECT_BUCKET": "previs-assets",
+    "INFRA_OBJECT_ENDPOINT": "http://localhost:9000",
+    "OBJECT_VAULT_ADAPTER": "local_fs",
+    "PERSISTENCE_ADAPTER": "local_json_store",
+    "EVENT_BUS_BACKEND": "memory",
+    "TEXT_MODEL_ADAPTER": "local_rule",
+    "IMAGE_MODEL_ADAPTER": "local_procedural"
+  },
+  "aws": {
+    "INFRA_PROVIDER": "aws",
+    "INFRA_REGION": "us-east-1",
+    "INFRA_COMPUTE_PROFILE": "cloud_gpu",
+    "INFRA_OBJECT_BUCKET": "previs-prod-s3-bucket",
+    "INFRA_OBJECT_ENDPOINT": "https://s3.us-east-1.amazonaws.com",
+    "OBJECT_VAULT_ADAPTER": "object_storage_s3",
+    "PERSISTENCE_ADAPTER": "postgres_sql",
+    "EVENT_BUS_BACKEND": "kafka",
+    "TEXT_MODEL_ADAPTER": "cloud_gemini",
+    "IMAGE_MODEL_ADAPTER": "cloud_gemini"
+  },
+  "oci": {
+    "INFRA_PROVIDER": "oci",
+    "INFRA_REGION": "ap-mumbai-1",
+    "INFRA_COMPUTE_PROFILE": "cloud_gpu",
+    "INFRA_OBJECT_BUCKET": "previs-prod-oci-bucket",
+    "INFRA_OBJECT_ENDPOINT": "https://objectstorage.ap-mumbai-1.oraclecloud.com",
+    "OBJECT_VAULT_ADAPTER": "object_storage_s3",
+    "PERSISTENCE_ADAPTER": "postgres_sql",
+    "EVENT_BUS_BACKEND": "kafka",
+    "TEXT_MODEL_ADAPTER": "cloud_gemini",
+    "IMAGE_MODEL_ADAPTER": "local_diffusion_http"
+  },
+  "azure": {
+    "INFRA_PROVIDER": "azure",
+    "INFRA_REGION": "centralindia",
+    "INFRA_COMPUTE_PROFILE": "cloud_gpu",
+    "INFRA_OBJECT_BUCKET": "previs-prod-blob-container",
+    "INFRA_OBJECT_ENDPOINT": "https://previsprod.blob.core.windows.net",
+    "OBJECT_VAULT_ADAPTER": "object_storage_s3",
+    "PERSISTENCE_ADAPTER": "postgres_sql",
+    "EVENT_BUS_BACKEND": "kafka",
+    "TEXT_MODEL_ADAPTER": "cloud_gemini",
+    "IMAGE_MODEL_ADAPTER": "cloud_gemini"
+  }
+}

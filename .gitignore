@@ -1,0 +1,13 @@
+.env
+.env.bak
+.data/
+.venv/
+*.db
+*.db-wal
+*.db-shm
+*_dump.txt
+previs_core_only.txt
+*.egg-info/
+__pycache__/
+*.py[cod]
+.pytest_cache/

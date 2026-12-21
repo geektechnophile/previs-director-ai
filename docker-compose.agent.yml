@@ -1,0 +1,83 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg15
+    container_name: previs-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-previs}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-previs}
+      POSTGRES_DB: ${POSTGRES_DB:-previs}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - previs_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-previs} -d ${POSTGRES_DB:-previs}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    container_name: previs-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - previs_miniodata:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: previs-redis
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  previs-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: previs-agent-api
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      PYTHONPATH: /app/src
+      LOCAL_DATA_DIR: /data/previs
+      PERSISTENCE_ADAPTER: ${PERSISTENCE_ADAPTER:-postgres}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-previs}:${POSTGRES_PASSWORD:-previs}@postgres:5432/${POSTGRES_DB:-previs}
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_BUCKET: ${MINIO_BUCKET:-previs-artifacts}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      REDIS_URL: redis://redis:6379/0
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    volumes:
+      - ./src:/app/src
+      - ./scripts:/app/scripts
+      - ./tests:/app/tests
+      - previs_runtime_data:/data/previs
+    command: uvicorn previs.api.app:app --host 0.0.0.0 --port 8000 --reload
+
+volumes:
+  previs_pgdata:
+  previs_miniodata:
+  previs_runtime_data:

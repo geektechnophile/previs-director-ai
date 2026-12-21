@@ -1,0 +1,150 @@
+from __future__ import annotations
+from previs.agents.master_sheet_templates import build_master_sheet_prompt
+
+from datetime import datetime, timezone
+from pathlib import Path
+
+from previs.agents.asset_extractor import UniversalAssetExtractor
+from previs.agents.domain.specialists import enrich_domain_spec
+from previs.agents.reference_research import ReferenceResearchAgent
+from previs.agents.validation.gates import run_all_validation_gates
+from previs.domain.models.asset import ArtefactRecord, AssetBible, UniversalAsset
+from previs.model_adapters.registry import AdapterUnavailableError, resolve_image_adapter
+from previs.services.artifact_store import atomic_write_text, resolve_contained_path, sha256_file, validate_safe_id
+
+
+def _bible_path(run_id: str) -> Path:
+    validate_safe_id(run_id, "run_id")
+    return resolve_contained_path(run_id, "asset_bible.json")
+
+
+def save_bible(bible: AssetBible) -> Path:
+    bible.updated_at = datetime.now(timezone.utc).isoformat()
+    if bible.all_approved():
+        bible.phase_status = "approved"
+    p = _bible_path(bible.run_id)
+    atomic_write_text(p, bible.model_dump_json(indent=2))
+    return p
+
+
+def load_bible(run_id: str) -> AssetBible | None:
+    p = _bible_path(run_id)
+    if not p.exists():
+        return None
+    return AssetBible.model_validate_json(p.read_text(encoding="utf-8"))
+
+
+class AssetExtractorAgent:
+    """Facade combining UniversalAssetExtractor + ReferenceResearch + Domain Branching."""
+
+    def extract(self, run_id: str, project_id: str, screenplay_text: str, image_style: str = "storyboard") -> AssetBible:
+        validate_safe_id(run_id, "run_id")
+        extractor = UniversalAssetExtractor()
+        researcher = ReferenceResearchAgent()
+        assets = extractor.extract(screenplay_text=screenplay_text)
+        for a in assets:
+            researcher.flag_unknowns(a)
+            enrich_domain_spec(a)
+            run_all_validation_gates(a)
+        bible = AssetBible(
+            run_id=run_id,
+            project_id=project_id,
+            image_style=image_style,
+            phase_status="awaiting_asset_approval",
+            assets=assets,
+        )
+        save_bible(bible)
+        return bible
+
+
+def _compile_asset_prompt(asset: UniversalAsset, image_style: str) -> str:
+    from previs.agents.workers import IMAGE_STYLE_PROMPTS
+
+    style_desc = IMAGE_STYLE_PROMPTS.get(image_style, IMAGE_STYLE_PROMPTS["storyboard"])
+    is_prop = asset.identity.category in ("prop_or_object", "prop_non_living", "prop_living")
+    tag = "[ASSET_PROP] " if is_prop else ""
+    tweak = f", {asset.reviewer_note}" if asset.reviewer_note else ""
+    mat_list = ", ".join(m.physical_material for m in asset.materials[:3])
+    mat_str = f", materials: {mat_list}" if mat_list else ""
+
+    if asset.identity.domain == "environmental":
+        framing = "wide empty architectural establishing photograph, realistic structural scale, zero people"
+    elif is_prop:
+        framing = "single isolated macro product photograph centered on plain matte grey surface, exact physical scale, zero people, zero hands, zero text"
+    else:
+        framing = "single full-body studio portrait, neutral standing pose, facing camera, plain mid-grey backdrop, accurate anatomy"
+
+    return f"{tag}[STYLE:{image_style}] {asset.identity.canonical_name}{tweak}{mat_str}, {framing}, {style_desc}"
+
+
+def render_master_sheet(run_id: str, asset: UniversalAsset, image_style: str, model_name: str | None = None) -> UniversalAsset:
+    validate_safe_id(run_id, "run_id")
+    validate_safe_id(asset.identity.asset_id, "asset_id")
+    out_path = resolve_contained_path(run_id, "assets", f"{asset.identity.asset_id}_rev{asset.revision}.png")
+    desc_parts = []
+    if getattr(asset, "reviewer_note", None):
+        desc_parts.append(str(asset.reviewer_note))
+    if getattr(asset, "materials", None):
+        desc_parts.append(", ".join(str(m) for m in asset.materials))
+    prompt, negative_prompt = build_master_sheet_prompt(
+        asset_name=asset.identity.canonical_name,
+        domain=asset.identity.domain,
+        category=asset.identity.category,
+        description="; ".join(desc_parts),
+        image_style=image_style,
+    )
+
+    try:
+        import inspect
+        adapter = resolve_image_adapter()
+        render_kwargs = {
+            "out_path": out_path,
+            "scene_id": "ASSET",
+            "shot_id": asset.identity.asset_id,
+            "frame_id": asset.identity.asset_id,
+            "prompt": prompt,
+            "revision": asset.revision,
+            "model_name": model_name,
+        }
+        if "negative_prompt" in inspect.signature(adapter.render_to_png).parameters:
+            render_kwargs["negative_prompt"] = negative_prompt
+        meta = adapter.render_to_png(**render_kwargs)
+        is_ph = bool(meta.get("is_placeholder", False))
+        checksum = meta.get("checksum_sha256") or sha256_file(out_path)
+        asset.artefacts.append(
+            ArtefactRecord(
+                artefact_id=f"art_{asset.identity.asset_id}_rev{asset.revision}",
+                kind="image",
+                format="png",
+                uri=f"/runs/{run_id}/assets/artifacts/{out_path.name}",
+                checksum_sha256=checksum,
+                model_id=str(meta.get("model_id")),
+                adapter_name=str(meta.get("adapter")),
+                is_placeholder=is_ph,
+                revision=asset.revision,
+                generation_metadata=meta,
+            )
+        )
+        asset.status = "placeholder" if is_ph else "generated"
+    except AdapterUnavailableError as exc:
+        asset.status = "failed"
+        asset.reviewer_note = f"Render failed: {exc}"
+    run_all_validation_gates(asset)
+    asset.updated_at = datetime.now(timezone.utc).isoformat()
+    return asset
+
+
+def build_continuity_injection(run_id: str, shot_prompt: str) -> str:
+    bible = load_bible(run_id)
+    if not bible:
+        return shot_prompt
+    sl = shot_prompt.lower()
+    matched = [
+        f"{a.identity.canonical_name} [rev {a.revision}]"
+        for a in bible.assets
+        if a.status == "approved"
+        and (a.identity.canonical_name.lower() in sl or any(al in sl for al in a.identity.aliases))
+    ]
+    if not matched:
+        return shot_prompt
+    return f"Approved immutable assets: {', '.join(matched[:4])}. Shot: {shot_prompt}"
