@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+*.egg-info/
+
+# Build artifacts
+build/
+dist/
+
+# Runtime state / generated run artifacts
+.previs_state/
+data/
+
+# Local environment
+.env
