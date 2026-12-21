@@ -12,17 +12,19 @@ function FrameCard({
   frame,
   onRegenShot,
   onApproveShot,
+  enterDelayMs = 0,
 }: {
   frame: ToolOutput;
   onRegenShot: (shotId: string, note: string) => void;
   onApproveShot: (shotId: string) => void;
+  enterDelayMs?: number;
 }) {
   const [note, setNote] = useState("");
   const shotId = frame.shot_id || "";
   const critic = frame.critic;
   const cam = frame.camera;
   return (
-    <div className="frame-card">
+    <div className="frame-card card-enter" style={{ animationDelay: `${enterDelayMs}ms` }}>
       {frame.image_url ? (
         <img src={`${frame.image_url}?rev=${frame.revision ?? 1}`} alt={frame.frame_id} loading="lazy" />
       ) : null}
@@ -90,12 +92,13 @@ export function FramesGrid({ history, onRegenShot, onApproveShot }: Props) {
       <div className="section-title">Phase 2: Generated Storyboard Frames</div>
       {frames.length ? (
         <div className="frames-grid">
-          {frames.map((f) => (
+          {frames.map((f, i) => (
             <FrameCard
               key={f.frame_id}
               frame={f}
               onRegenShot={onRegenShot}
               onApproveShot={onApproveShot}
+              enterDelayMs={i * 90}
             />
           ))}
         </div>

@@ -27,10 +27,12 @@ function AssetCard({
   asset,
   onApprove,
   onRegen,
+  enterDelayMs = 0,
 }: {
   asset: Asset;
   onApprove: (assetId: string) => void;
   onRegen: (assetId: string, note: string) => void;
+  enterDelayMs?: number;
 }) {
   const [note, setNote] = useState(asset.reviewer_note || "");
   const id = asset.identity?.asset_id || "";
@@ -78,7 +80,10 @@ function AssetCard({
     });
 
   return (
-    <div className={`asset-card${asset.status === "approved" ? " approved" : ""}`}>
+    <div
+      className={`asset-card card-enter${asset.status === "approved" ? " approved" : ""}`}
+      style={{ animationDelay: `${enterDelayMs}ms` }}
+    >
       {imgUrl ? (
         <img src={`${imgUrl}?rev=${asset.revision ?? 1}`} alt={name} loading="lazy" />
       ) : (
@@ -182,12 +187,13 @@ export function AssetBiblePanel({ bible, onApprove, onRegen }: Props) {
       </div>
       {rendered.length ? (
         <div className="assets-grid">
-          {rendered.map((a) => (
+          {rendered.map((a, i) => (
             <AssetCard
               key={a.identity?.asset_id}
               asset={a}
               onApprove={onApprove}
               onRegen={onRegen}
+              enterDelayMs={i * 90}
             />
           ))}
         </div>

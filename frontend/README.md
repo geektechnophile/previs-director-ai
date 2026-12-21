@@ -1,7 +1,14 @@
 # Previs Studio UI (React)
 
 Vite + React + TypeScript single-page app replacing the legacy inline-HTML
-Studio page. Feature parity with the old page: Phase 1 Asset Bible (gates,
+Studio page. The page opens on a one-page **genie home**: an animated lamp
+appears on open, offering two one-word options — **Masters** (Master Sheet
+Generation) and **Storyboard** (Storyboard Generation) — each an icon orb
+with a description popup anchored at the bottom of the icon. Clicking an
+option reveals that section's block on the same page (no navigation); its
+options/steps appear one by one with staggered entrances, and generated
+cards cascade in one after another. Fully responsive for phone, iPad/tablet
+and laptop. Feature parity with the old page: Phase 1 Asset Bible (gates,
 evidence/conflict display, regen/approve, waivers via API), Phase 2 agent
 (metrics, per-agent log tabs, storyboard frames with camera plans and
 shot regen/approve), adapter status chips, draggable CPU/GPU HUD, image
@@ -34,7 +41,11 @@ in a Node stage and copies the output into the package.
 ## Layout
 
 - `src/api/client.ts` — typed fetch layer over the existing REST contracts
-- `src/components/` — SysHud, ControlsBar, AdapterChips, AssetBiblePanel,
-  MetricsBar, AgentLogsPanel, FramesGrid, StagesInspector, ImageHoverPreview
+- `src/components/` — GenieLamp (animated SVG lamp), GenieHome (one-word
+  orbs + description popups), ScriptDock (shared controls/screenplay dock),
+  SysHud, ControlsBar, AdapterChips, AssetBiblePanel, MetricsBar,
+  AgentLogsPanel, FramesGrid, StagesInspector, ImageHoverPreview
+- `src/App.tsx` — the three dynamic views (home → masters → storyboard) on
+  one page; all backend calls and agent behaviour unchanged
 - `src/constants.ts` — style/model/backend options, agent tabs, stage defs
 - `src/types.ts` — API payload types mirroring `asset_routes`/`agent_routes`

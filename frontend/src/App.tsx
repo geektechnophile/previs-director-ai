@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import {
   ApiError,
@@ -17,10 +17,12 @@ import {
 import { AdapterChips } from "./components/AdapterChips";
 import { AgentLogsPanel } from "./components/AgentLogsPanel";
 import { AssetBiblePanel } from "./components/AssetBiblePanel";
-import { ControlsBar } from "./components/ControlsBar";
 import { FramesGrid } from "./components/FramesGrid";
+import { GenieHome, type StudioView } from "./components/GenieHome";
+import { GenieLamp } from "./components/GenieLamp";
 import { ImageHoverPreview } from "./components/ImageHoverPreview";
 import { MetricsBar } from "./components/MetricsBar";
+import { ScriptDock } from "./components/ScriptDock";
 import { StagesInspector } from "./components/StagesInspector";
 import { SysHud } from "./components/SysHud";
 import { SAMPLE_SCRIPT } from "./constants";
@@ -51,7 +53,17 @@ function detailOf(e: unknown, fallback: string): string {
   return e instanceof Error ? e.message : fallback;
 }
 
+/**
+ * Previs Studio — one-page dynamic rendering.
+ *
+ * On open, the animated genie lamp appears and offers two generation
+ * blocks (Masters / Storyboard). Selecting one reveals its block on the
+ * same page; inside each block, options appear one by one in workflow
+ * order. All agent behaviour is unchanged — this is presentation only,
+ * driven by the same REST contracts as before.
+ */
 export default function App() {
+  const [view, setView] = useState<StudioView>("home");
   const [controls, setControls] = useState<Controls>({
     runId: "run_phase1_001",
     projectId: "proj_live",
@@ -69,6 +81,10 @@ export default function App() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
 
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+  }, [view]);
+
   const patchControls = useCallback((patch: Partial<Controls>) => {
     setControls((c) => ({ ...c, ...patch }));
   }, []);
@@ -84,8 +100,7 @@ export default function App() {
     try {
       setAgentState(await getAgentState(runId));
     } catch {
-      // No agent run yet for this run id (404) — keep previous metrics,
-      // matching the legacy page's refreshAll behaviour.
+      // No agent run yet for this run id (404) — keep previous metrics.
     }
   }, [controls.runId]);
 
@@ -101,11 +116,6 @@ export default function App() {
   usePolling(refreshAll, 1500, controls.autoPoll);
   usePolling(refreshAdapters, 15000, true);
 
-  /**
-   * Runs `work` while ticking an elapsed-seconds status message, then
-   * replaces it with the string `work` returns. `work` receives an
-   * elapsed-ms getter so final messages can quote the duration.
-   */
   async function withTimer(
     label: string,
     work: (elapsedMs: () => number) => Promise<string>,
@@ -159,7 +169,7 @@ export default function App() {
     try {
       await approveAsset(runId(), assetId);
     } catch {
-      // Legacy page ignored approve errors; refresh below shows truth.
+      // Refresh below shows the actual state.
     }
     await refreshAll();
     setStatusMsg(`${assetId} approved`);
@@ -252,6 +262,11 @@ export default function App() {
     await refreshAll();
   }
 
+  function loadSample() {
+    setScreenplay(SAMPLE_SCRIPT);
+    setStatusMsg("Sample screenplay loaded.");
+  }
+
   const status = agentState?.status || "";
   const badgeText = status === "running" ? "Running Live" : status || "Idle";
   const badgeClass =
@@ -261,6 +276,17 @@ export default function App() {
         ? "badge err"
         : "badge";
   const history = agentState?.history || [];
+  const bibleApproved = bible?.phase_status === "approved";
+
+  const scriptDock = (
+    <ScriptDock
+      controls={controls}
+      onChange={patchControls}
+      screenplay={screenplay}
+      onScreenplay={setScreenplay}
+      onLoadSample={loadSample}
+    />
+  );
 
   return (
     <>
@@ -268,66 +294,106 @@ export default function App() {
       <ImageHoverPreview />
       <header>
         <h1>Previs Studio — Phase 1 Asset Bible (HITL) &amp; Phase 2 Continuity Agent</h1>
-        <span className={badgeClass}>{badgeText}</span>
+        <span className="header-right">
+          {view !== "home" && (
+            <button
+              type="button"
+              className="genie-mini"
+              onClick={() => setView("home")}
+              title="Back to the genie — choose a generation block"
+              aria-label="Back to genie home"
+            >
+              <GenieLamp />
+            </button>
+          )}
+          <span className={badgeClass}>{badgeText}</span>
+        </span>
       </header>
 
       <div className="container">
-        <ControlsBar controls={controls} onChange={patchControls} />
-
-        <textarea
-          aria-label="Screenplay"
-          placeholder="Paste bounded multi-scene screenplay (INT./EXT. sluglines)..."
-          value={screenplay}
-          onChange={(e) => setScreenplay(e.target.value)}
-        />
-
-        <div className="btn-row">
-          <button className="btn-phase1" onClick={() => void handleRunPhase1()}>
-            Phase 1: Extract &amp; Generate Master Sheets
-          </button>
-          <button className="btn-approve" onClick={() => void handleApproveAll()}>
-            Approve All Master Sheets
-          </button>
-          <button className="btn-primary" onClick={() => void handleStartRun()}>
-            Phase 2: Run Continuity Storyboard
-          </button>
-          <button className="btn-secondary" onClick={() => void refreshAll()}>
-            Refresh All
-          </button>
-          <button className="btn-danger" onClick={() => void handleResetRun()}>
-            Reset Phase 2 Run
-          </button>
-          <button
-            className="btn-secondary"
-            onClick={() => {
-              setScreenplay(SAMPLE_SCRIPT);
-              setStatusMsg("Sample screenplay loaded.");
-            }}
-          >
-            Load sample screenplay
-          </button>
-          <span className="status-msg">{statusMsg}</span>
-        </div>
-
         <AdapterChips health={health} error={healthError} />
 
-        <AssetBiblePanel
-          bible={bible}
-          onApprove={(id) => void handleApproveAsset(id)}
-          onRegen={(id, note) => void handleRegenAsset(id, note)}
-        />
+        {view === "home" && <GenieHome onSelect={setView} />}
 
-        <MetricsBar state={agentState} />
+        {view === "masters" && (
+          <section className="genie-section">
+            <div className="section-head reveal-in">
+              <h2>🖼️ Masters — Master Sheet Generation</h2>
+              <button type="button" className="btn-secondary" onClick={() => setView("home")}>
+                ← Genie
+              </button>
+            </div>
+            <div className="reveal-in" style={{ animationDelay: "80ms" }}>
+              {scriptDock}
+            </div>
+            <div className="btn-row reveal-in" style={{ animationDelay: "200ms" }}>
+              <button className="btn-phase1" onClick={() => void handleRunPhase1()}>
+                Phase 1: Extract &amp; Generate Master Sheets
+              </button>
+              <button className="btn-approve" onClick={() => void handleApproveAll()}>
+                Approve All Master Sheets
+              </button>
+              <span className="status-msg">{statusMsg}</span>
+            </div>
+            <div className="reveal-in" style={{ animationDelay: "320ms" }}>
+              <AssetBiblePanel
+                bible={bible}
+                onApprove={(id) => void handleApproveAsset(id)}
+                onRegen={(id, note) => void handleRegenAsset(id, note)}
+              />
+            </div>
+            {bibleApproved && (
+              <div className="ready-strip card-enter">
+                <span>✓ All master sheets approved — ready for Phase 2!</span>
+                <button type="button" className="btn-primary" onClick={() => setView("storyboard")}>
+                  🎞️ Storyboard →
+                </button>
+              </div>
+            )}
+          </section>
+        )}
 
-        <AgentLogsPanel history={history} />
-
-        <FramesGrid
-          history={history}
-          onRegenShot={(shotId, note) => void handleRegenShot(shotId, note)}
-          onApproveShot={(shotId) => void handleApproveShot(shotId)}
-        />
-
-        <StagesInspector mainRunId={controls.runId} />
+        {view === "storyboard" && (
+          <section className="genie-section">
+            <div className="section-head reveal-in">
+              <h2>🎞️ Storyboard — Storyboard Generation</h2>
+              <button type="button" className="btn-secondary" onClick={() => setView("home")}>
+                ← Genie
+              </button>
+            </div>
+            <div className="reveal-in" style={{ animationDelay: "80ms" }}>
+              {scriptDock}
+            </div>
+            <div className="btn-row reveal-in" style={{ animationDelay: "200ms" }}>
+              <button className="btn-primary" onClick={() => void handleStartRun()}>
+                Phase 2: Run Continuity Storyboard
+              </button>
+              <button className="btn-secondary" onClick={() => void refreshAll()}>
+                Refresh All
+              </button>
+              <button className="btn-danger" onClick={() => void handleResetRun()}>
+                Reset Phase 2 Run
+              </button>
+              <span className="status-msg">{statusMsg}</span>
+            </div>
+            <div className="reveal-in" style={{ animationDelay: "320ms" }}>
+              <MetricsBar state={agentState} />
+            </div>
+            <div className="reveal-in" style={{ animationDelay: "440ms" }}>
+              <AgentLogsPanel history={history} />
+            </div>
+            <div className="reveal-in" style={{ animationDelay: "560ms" }}>
+              <FramesGrid
+                history={history}
+                onRegenShot={(shotId, note) => void handleRegenShot(shotId, note)}
+                onApproveShot={(shotId) => void handleApproveShot(shotId)}
+              />
+            </div>
+            <div className="reveal-in" style={{ animationDelay: "680ms" }}>
+              <StagesInspector mainRunId={controls.runId} />
+            </div>
+          </section>
+        )}
       </div>
     </>
   );

@@ -58,5 +58,18 @@ def test_react_build_contains_feature_markers(client):
     js = client.get(js_path.group(0)).text
     # Milestone features ported from the legacy page must be in the bundle:
     # adapter chips, camera line, evidence block, stages inspector, sample.
-    for marker in ("Adapters:", "📷", "Evidence", "Stage outputs (inspector)", "Load sample screenplay", "progressBar"):
+    for marker in (
+        "Adapters:",
+        "📷",
+        "Evidence",
+        "Stage outputs (inspector)",
+        "Load sample screenplay",
+        "progressBar",
+        # Genie one-page flow: animated lamp + one-word options + popups.
+        "genie-lamp-hero",
+        "Masters",
+        "Storyboard",
+        "Master Sheet Generation",
+        "Storyboard Generation",
+    ):
         assert marker in js, f"React bundle missing legacy feature marker: {marker}"
