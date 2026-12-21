@@ -66,4 +66,4 @@ def health() -> dict[str, Any]:
 
 @app.get("/capabilities")
 async def capabilities() -> dict[str, Any]:
-    return build_capability_report()
+    return build_capability_report(probe_live=True)

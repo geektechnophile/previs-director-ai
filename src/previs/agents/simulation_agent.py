@@ -6,7 +6,6 @@ from typing import Any
 
 from previs.domain.models.asset import UniversalAsset
 
-
 # Nominal material densities in kg/m^3 for first-pass rigid-body estimation
 _DOMAIN_DENSITY_KG_M3: dict[str, float] = {
     "biological": 985.0,     # approx human/organic tissue
@@ -72,7 +71,7 @@ class SimulationAgent:
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
 
-        mesh = trimesh.load(mesh_uri, force="mesh")
+        mesh: Any = trimesh.load(mesh_uri, force="mesh")
         if not mesh.is_watertight:
             asset.simulation.status = "failed"
             return {

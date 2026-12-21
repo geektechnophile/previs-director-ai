@@ -80,7 +80,6 @@ def test_animatic_mp4_encodes_and_probes(tmp_path):
 def test_export_bundle_checksums_verify():
     from previs.model_adapters.registry import resolve_image_adapter
 
-    frame_path = Path("unused")
     # Render one placeholder frame into the run dir via export bundle fixture path.
     from previs.services.artifact_store import resolve_contained_path
 

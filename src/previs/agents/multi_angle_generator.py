@@ -6,7 +6,11 @@ from typing import Any
 from PIL import Image, ImageDraw
 
 from previs.agents.governance_schema import get_required_angles, normalize_asset_prefix
-from previs.agents.image_styles import DEFAULT_IMAGE_STYLE, LEGACY_ALIASES, apply_image_style
+from previs.agents.image_styles import (
+    DEFAULT_IMAGE_STYLE,
+    LEGACY_ALIASES,
+    apply_image_style,
+)
 from previs.api.pause_state import wait_if_paused
 from previs.model_adapters.registry import resolve_image_adapter
 
@@ -103,22 +107,17 @@ def generate_dual_master_sheets(
         pos_prompt, neg_prompt = apply_image_style(raw_prompt, resolved_style)
 
         out_path = asset_dir / f"{angle}.png"
-        kwargs: dict[str, Any] = {
-            "out_path": out_path,
-            "scene_id": "MASTER",
-            "shot_id": asset_id,
-            "frame_id": f"{asset_id}_{angle}",
-            "prompt": pos_prompt,
-            "revision": 1,
-        }
-        import inspect
-        sig = inspect.signature(adapter.render_to_png).parameters
-        if "negative_prompt" in sig:
-            kwargs["negative_prompt"] = neg_prompt
-        if "image_style" in sig:
-            kwargs["image_style"] = resolved_style
-
-        adapter.render_to_png(**kwargs)
+        # Uniform adapter protocol (see model_adapters.registry.ImageAdapter).
+        adapter.render_to_png(
+            out_path=out_path,
+            scene_id="MASTER",
+            shot_id=asset_id,
+            frame_id=f"{asset_id}_{angle}",
+            prompt=pos_prompt,
+            revision=1,
+            negative_prompt=neg_prompt,
+            image_style=resolved_style,
+        )
         if out_path.is_file():
             rendered[angle] = str(out_path)
             if angle in PAGE_1_ANGLES:

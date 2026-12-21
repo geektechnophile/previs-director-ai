@@ -5,7 +5,7 @@ from typing import Any
 
 def classify_batch_outcomes(results: list[dict[str, Any]]) -> dict[str, Any]:
     """Separates batch outcomes instead of counting escalated/exhausted runs as completed."""
-    buckets = {
+    buckets: dict[str, list[Any]] = {
         "completed": [],
         "failed": [],
         "escalated": [],

@@ -1,8 +1,8 @@
 import asyncio
 import logging
 from collections import defaultdict
-from previs.messaging.bus import BaseEventBus, EventHandler
-from previs.messaging.bus import KafkaEventEnvelope
+
+from previs.messaging.bus import BaseEventBus, EventHandler, KafkaEventEnvelope
 
 logger = logging.getLogger("previs.bus.memory")
 

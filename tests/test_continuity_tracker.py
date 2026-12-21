@@ -6,7 +6,10 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from previs.agents.continuity import build_continuity_ledger, continuity_context_for_entities
+from previs.agents.continuity import (
+    build_continuity_ledger,
+    continuity_context_for_entities,
+)
 from previs.api.app import app
 
 SCRIPT = (
@@ -43,7 +46,6 @@ def test_ledger_tracks_state_and_detects_changes():
     mara = ledger["entities"]["char:MARA"]
     assert mara["state"]["wardrobe"] == "a black jacket"
     assert mara["state"]["condition"] == "bandaged"
-    changes = [c for c in ledger["changes"] if c["entity"] == "char:MARA" and c["dimension"] == "condition"]
     # First establishment is not a "change"; a later different value is.
     scenes2 = scenes + [_scene("SC_003", "EXT. ROOF - DAY", "Mara is drenched and shivering.")]
     ledger2 = build_continuity_ledger(scenes2)

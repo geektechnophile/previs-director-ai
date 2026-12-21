@@ -1,5 +1,7 @@
-from pydantic import BaseModel, Field
+import re
 from typing import Any
+
+from pydantic import BaseModel, Field
 
 from previs.agents.state import AgentRunState
 from previs.flow_adapters.registry import resolve_persistence_adapter
@@ -38,27 +40,25 @@ async def inspect_agent_continuity(run_id: str) -> ContinuityAuditReport:
 # changes with scene/shot provenance for human audit.
 # ---------------------------------------------------------------------------
 
-import re as _re
-
 _CONDITION_CUES = (
     "bandaged", "bleeding", "injured", "limping", "unconscious",
     "drenched", "soaked", "exhausted", "shivering", "burned", "wounded",
 )
-_WARDROBE_RE = _re.compile(r"\b(?:wearing|dressed in|clad in)\s+([^.,;:.]+)", _re.IGNORECASE)
-_CARRYING_RE = _re.compile(r"\b(?:holding|carrying|clutching|gripping|brandishing)\s+([^.,;:.]+)", _re.IGNORECASE)
-_DIALOGUE_SPEAKER_RE = _re.compile(r"^([A-Z][A-Z0-9 _'-]{0,34}?)(?:\s*\([^)]*\))?:", _re.MULTILINE)
-_DAMAGE_RE = _re.compile(r"\b(cracked|broken|shattered|torn|dented|crushed)\b\s*([a-z][a-z ]{0,24})?", _re.IGNORECASE)
+_WARDROBE_RE = re.compile(r"\b(?:wearing|dressed in|clad in)\s+([^.,;:.]+)", re.IGNORECASE)
+_CARRYING_RE = re.compile(r"\b(?:holding|carrying|clutching|gripping|brandishing)\s+([^.,;:.]+)", re.IGNORECASE)
+_DIALOGUE_SPEAKER_RE = re.compile(r"^([A-Z][A-Z0-9 _'-]{0,34}?)(?:\s*\([^)]*\))?:", re.MULTILINE)
+_DAMAGE_RE = re.compile(r"\b(cracked|broken|shattered|torn|dented|crushed)\b\s*([a-z][a-z ]{0,24})?", re.IGNORECASE)
 _TIME_OF_DAY = ("DAWN", "MORNING", "MIDDAY", "AFTERNOON", "DUSK", "GOLDEN HOUR", "NIGHT", "DAY", "LATER", "CONTINUOUS")
 _WEATHER = ("RAIN", "STORM", "SNOW", "FOG", "WIND", "HEAT", "HAIL")
 
 
 def _trim_phrase(text: str, max_words: int = 7) -> str:
-    words = [w for w in _re.sub(r"\s+", " ", text).strip().split(" ") if w]
+    words = [w for w in re.sub(r"\s+", " ", text).strip().split(" ") if w]
     return " ".join(words[:max_words]).strip(" .,")
 
 
 def _sentences(text: str) -> list[str]:
-    parts = [p.strip() for p in _re.split(r"(?<=[.!?])\s+", text or "") if p.strip()]
+    parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+", text or "") if p.strip()]
     return parts or ([text.strip()] if text and text.strip() else [])
 
 
@@ -160,14 +160,14 @@ def build_continuity_ledger(
             known_names = set(global_speakers)
             known_names.update(s.upper() for s in speakers)
             for name in known_names:
-                if _re.search(rf"\b{_re.escape(name)}\b", action.upper()):
+                if re.search(rf"\b{re.escape(name)}\b", action.upper()):
                     shot_entities.setdefault(f"char:{name}", (name.title(), "character"))
             # Prose-only mentions: capitalized name in a cue-bearing sentence
             # (e.g. "Mara wearing a jacket.") registers a character entity.
             for _sentence in _sentences(action):
                 if not _cues_from_sentence(_sentence):
                     continue
-                for _cand in _re.findall(r"\b([A-Z][a-z]{1,30})\b", _sentence):
+                for _cand in re.findall(r"\b([A-Z][a-z]{1,30})\b", _sentence):
                     if _cand.lower() in {"the", "a", "an", "gold", "black", "white", "his", "her", "their"}:
                         continue
                     shot_entities.setdefault(f"char:{_cand.upper()}", (_cand, "character"))

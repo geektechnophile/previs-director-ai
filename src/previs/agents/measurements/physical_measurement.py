@@ -3,7 +3,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from previs.agents.measurements.units import propagate_rss_uncertainty, to_meters, validate_tolerance
+from previs.agents.measurements.units import (
+    propagate_rss_uncertainty,
+    to_meters,
+)
 
 
 @dataclass

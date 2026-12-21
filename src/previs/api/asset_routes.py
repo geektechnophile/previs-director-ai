@@ -14,6 +14,7 @@ from previs.agents.asset_bible import (
     save_bible,
 )
 from previs.agents.validation.gates import gate_engine
+from previs.api.pause_state import is_paused, set_paused, wait_if_paused
 from previs.domain.models.asset import AssetBible, AssetIdentity, UniversalAsset
 from previs.domain.models.evidence import EvidenceSource, TrackedProperty
 from previs.model_adapters.registry import AdapterUnavailableError
@@ -70,11 +71,13 @@ class RegenerateAssetRequest(BaseModel):
 class ApproveAssetRequest(BaseModel):
     waive_gates: list[str] = Field(default_factory=list)
     waiver_reason: str = ""
+    recorded_by: str = ""
 
 
 class WaiverRequest(BaseModel):
     gate: str
     reason: str
+    recorded_by: str = ""
 
 
 class AssetPatchRequest(BaseModel):
@@ -102,11 +105,9 @@ class EvidenceRequest(BaseModel):
     properties: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 
-from previs.api.pause_state import is_paused, set_paused, wait_if_paused
 
-
-@router.post("/extract-and-generate")
-def extract_and_generate_assets(run_id: str, req: ExtractAssetsRequest) -> dict[str, Any]:
+@router.post("/extract-and-generate", response_model=None)
+def extract_and_generate_assets(run_id: str, req: ExtractAssetsRequest) -> dict[str, Any] | JSONResponse:
     try:
         validate_safe_id(run_id, "run_id")
     except ValueError as exc:
@@ -189,7 +190,13 @@ def approve_asset(run_id: str, asset_id: str, req: ApproveAssetRequest | None = 
             if gate not in GATE_NAMES:
                 raise HTTPException(status_code=400, detail=f"Unknown gate {gate!r}")
             bible.waivers.append(
-                {"gate": gate, "asset_id": asset_id, "reason": req.waiver_reason or "human waiver", "created_at": _now()}
+                {
+                    "gate": gate,
+                    "asset_id": asset_id,
+                    "reason": req.waiver_reason or "human waiver",
+                    "recorded_by": req.recorded_by or "unknown",
+                    "created_at": _now(),
+                }
             )
     reports = _approval_reports(bible, asset, run_id)
     failed = _failed(reports)
@@ -277,7 +284,13 @@ def add_waiver(run_id: str, asset_id: str, req: WaiverRequest) -> dict[str, Any]
     asset = _get_asset(bible, asset_id)
     if req.gate not in GATE_NAMES:
         raise HTTPException(status_code=400, detail=f"Unknown gate {req.gate!r}")
-    waiver = {"gate": req.gate, "asset_id": asset_id, "reason": req.reason, "created_at": _now()}
+    waiver = {
+        "gate": req.gate,
+        "asset_id": asset_id,
+        "reason": req.reason,
+        "recorded_by": req.recorded_by or "unknown",
+        "created_at": _now(),
+    }
     bible.waivers.append(waiver)
     reports = _approval_reports(bible, asset, run_id)
     save_bible(bible)

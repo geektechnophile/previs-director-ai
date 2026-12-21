@@ -1,6 +1,8 @@
 from datetime import datetime, timezone
 from typing import Any
+
 from pydantic import BaseModel, Field
+
 from previs.agents.state import AgentRunState
 from previs.flow_adapters.registry import resolve_persistence_adapter
 
@@ -43,8 +45,12 @@ def compute_agent_metrics_from_state(state: AgentRunState) -> AgentRunMetrics:
             elif tool_name == "lock_scene_continuity":
                 lock_count += 1
 
-        obs: dict[str, Any] = (rec.observation_summary if isinstance(getattr(rec, 'observation_summary', None), dict) else (getattr(rec, 'observation', None) if isinstance(getattr(rec, 'observation', None), dict) else {}))
-        policy = obs.get("policy") if isinstance(obs.get("policy"), dict) else {}
+        obs_candidate = getattr(rec, "observation_summary", None)
+        if not isinstance(obs_candidate, dict):
+            obs_candidate = getattr(rec, "observation", None)
+        obs: dict[str, Any] = obs_candidate if isinstance(obs_candidate, dict) else {}
+        policy_raw = obs.get("policy")
+        policy: dict[str, Any] = policy_raw if isinstance(policy_raw, dict) else {}
         tier = str(policy.get("quality_tier") or "none")
         tier_counts[tier] = tier_counts.get(tier, 0) + 1
 

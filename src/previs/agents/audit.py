@@ -8,8 +8,6 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from previs.config.settings import settings
-
 
 class AuditCorruptionError(RuntimeError):
     """Raised when an audit log file is unreadable or corrupt."""

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Literal
+
 from previs.domain.models.asset import UniversalAsset
 
 ProvenanceClass = Literal["measured", "source_verified", "inferred", "estimated", "unknown"]

@@ -233,3 +233,28 @@ def test_resolve_falls_back_to_localhost_for_default_url(monkeypatch):
     adapter = resolve_image_adapter(adapter_override="comfyui", strict=True)
     assert isinstance(adapter, ComfyUIHttpAdapter)
     assert adapter.base_url == "http://127.0.0.1:8188"
+
+
+def test_image_adapter_protocol_parity_and_no_signature_guessing():
+    """Roadmap 15: one uniform render_to_png protocol for every adapter;
+    call sites must not use inspect.signature argument guessing."""
+    import inspect
+    from pathlib import Path
+
+    from previs.model_adapters.registry import (
+        ComfyUIHttpAdapter,
+        LocalPlaceholderAdapter,
+    )
+
+    required = {
+        "out_path", "scene_id", "shot_id", "frame_id", "prompt", "revision",
+        "model_name", "negative_prompt", "image_style", "reference_image_path", "denoise",
+    }
+    for cls in (LocalPlaceholderAdapter, ComfyUIHttpAdapter):
+        params = set(inspect.signature(cls.render_to_png).parameters)
+        assert required <= params, f"{cls.__name__} missing protocol params: {required - params}"
+
+    src = Path(__file__).resolve().parent.parent / "src" / "previs"
+    for rel in ("agents/asset_bible.py", "agents/multi_angle_generator.py", "agents/workers.py"):
+        text = (src / rel).read_text(encoding="utf-8")
+        assert "inspect.signature(" not in text, f"{rel} still guesses adapter arguments"

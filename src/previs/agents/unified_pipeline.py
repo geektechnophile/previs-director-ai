@@ -85,5 +85,7 @@ def summarize_asset_gates(run_id: str) -> dict[str, Any]:
 
 def get_primary_reference_png(run_id: str) -> str | None:
     """Fetches an approved Phase 1 asset master sheet PNG for Phase 2 IP-Adapter conditioning."""
-    from previs.model_adapters.comfyui_ipadapter import find_approved_asset_reference_png
+    from previs.model_adapters.comfyui_ipadapter import (
+        find_approved_asset_reference_png,
+    )
     return find_approved_asset_reference_png(run_id)

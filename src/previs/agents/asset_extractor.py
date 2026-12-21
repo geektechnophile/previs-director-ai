@@ -19,11 +19,17 @@ PROP_NOUNS = (
     "phone", "book", "key", "bag", "box", "device", "machine", "camera", "radio", "vehicle", "bridge",
     "tower", "building", "house", "suitcase", "bicycle", "motorcycle", "helmet", "shield", "satchel",
     "console", "radar", "screen", "pistol", "rifle",
+    # Common screenplay props (lexicon extension measured by the corpus eval).
+    "drone", "lantern", "notebook", "flashlight", "letter", "envelope", "smartwatch", "watch",
+    "backpack", "umbrella", "cane", "wallet", "tablet", "earpiece", "keycard", "photograph",
+    "map", "compass", "counter", "candle", "mug", "bottle", "crate", "toolbox", "ladder", "rope",
+    "neural drive", "security drone",
 )
 ADJECTIVES = (
     "old", "new", "big", "small", "large", "heavy", "wooden", "metal", "iron", "steel", "leather",
     "glass", "red", "blue", "green", "black", "white", "dark", "bright", "ancient", "broken",
-    "polished", "rusty", "ornate", "cracked", "glowing",
+    "polished", "rusty", "ornate", "cracked", "glowing", "gold", "golden", "sealed", "hidden",
+    "paper", "brass", "copper", "security",
 )
 PROP_RE = re.compile(
     r"\b((?:" + "|".join(ADJECTIVES) + r")\s+)?(" + "|".join(PROP_NOUNS) + r")\b",

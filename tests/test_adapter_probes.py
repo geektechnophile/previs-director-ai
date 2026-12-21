@@ -101,3 +101,29 @@ def test_studio_shows_adapter_status_panel(client):
     assert res.status_code == 200
     assert 'id="adapterStatus"' in res.text
     assert "refreshAdapterStatus" in res.text
+
+
+def test_capabilities_live_probe_reports_offline_honestly():
+    """Roadmap 16: /capabilities carries a live ComfyUI object_info probe;
+    with no server configured/reachable it must say reachable=False."""
+    from fastapi.testclient import TestClient
+
+    from previs.api.app import app
+    from previs.services.capabilities import (
+        build_capability_report,
+        probe_comfyui_object_info,
+    )
+
+    probe = probe_comfyui_object_info()
+    assert probe["reachable"] is False  # nothing listens in the test env
+
+    report = build_capability_report(probe_live=True)
+    assert report["live"]["comfyui_object_info"]["reachable"] is False
+
+    client = TestClient(app)
+    with __import__("unittest.mock", fromlist=["mock"]).patch.dict(
+        "os.environ", {"PREVIS_COMFYUI_URL": "http://127.0.0.1:9"}, clear=False
+    ):
+        resp = client.get("/capabilities")
+    assert resp.status_code == 200
+    assert resp.json()["live"]["comfyui_object_info"]["reachable"] is False

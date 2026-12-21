@@ -60,7 +60,12 @@ def test_physics_tipover_and_sourced_density():
     """Physics results change predictably with geometry and density (#9c)."""
     from previs.agents.geometry_agent import GeometryAgent
     from previs.agents.simulation_agent import SimulationAgent
-    from previs.domain.models.asset import AssetIdentity, MaterialAsset, TrackedProperty, UniversalAsset
+    from previs.domain.models.asset import (
+        AssetIdentity,
+        MaterialAsset,
+        TrackedProperty,
+        UniversalAsset,
+    )
 
     asset = UniversalAsset(
         identity=AssetIdentity(asset_id="AST_CRATE", canonical_name="crate", domain="other", category="prop_or_object"),

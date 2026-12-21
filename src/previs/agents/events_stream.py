@@ -1,6 +1,8 @@
 from datetime import datetime, timezone
 from typing import Any
+
 from pydantic import BaseModel, Field
+
 from previs.agents.events import AgentTelemetrySnapshot, get_agent_telemetry_collector
 
 
@@ -51,7 +53,8 @@ async def query_agent_events(
         if clean_topic and ev_topic != clean_topic:
             continue
 
-        payload = raw_ev.get("payload") if isinstance(raw_ev.get("payload"), dict) else {}
+        raw_payload = raw_ev.get("payload")
+        payload: dict[str, Any] = raw_payload if isinstance(raw_payload, dict) else {}
         step_val = payload.get("step")
         step_int: int | None = None
         if isinstance(step_val, int):

@@ -3,11 +3,11 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from previs.agents.geometry.geometry_orchestrator import GeometryOrchestrator
+from previs.agents.image_styles import apply_image_style
 from previs.agents.measurements.units import to_meters
 from previs.agents.perception.asset_classification_agent import AssetClassificationAgent
 from previs.agents.reference.evidence_fusion_agent import EvidenceFusionAgent
 from previs.agents.reference.source_verification_agent import SourceVerificationAgent
-from previs.agents.image_styles import apply_image_style
 from previs.agents.run_control import check_all_gates
 from previs.model_adapters.registry import ComfyUIHttpAdapter
 from previs.services.artifact_store import resolve_contained_path

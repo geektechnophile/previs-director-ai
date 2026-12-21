@@ -273,7 +273,7 @@ class GateEngine:
                 )
             )
 
-            domain_eval = {}
+            domain_eval: dict[str, Any] = {}
             specialist_results = asset.domain_spec.get("specialist_results") if isinstance(asset.domain_spec, dict) else None
             if isinstance(specialist_results, dict):
                 domain_eval = specialist_results.get("domain_evaluator") or {}

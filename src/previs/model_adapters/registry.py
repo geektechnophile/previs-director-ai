@@ -78,6 +78,12 @@ class ComfyUIHttpAdapter:
         except Exception:
             return False
 
+    def _upload_image_to_comfy(self, image_path: Path) -> str | None:
+        """Upload a reference PNG to ComfyUI (/upload/image); None on failure."""
+        from previs.model_adapters.comfyui_ipadapter import upload_image_to_comfyui
+
+        return upload_image_to_comfyui(image_path, base_url=self.base_url)
+
     def render_to_png(
         self,
         out_path: Path,
@@ -99,6 +105,8 @@ class ComfyUIHttpAdapter:
         use_flux = "flux" in req_model
         use_sdxl = "sdxl" in req_model or "sd_xl" in req_model or (not req_model and self.model_id.lower().startswith("sd_xl"))
         seed = 42000 + (int(__import__("hashlib").sha256(f"{scene_id}:{frame_id}".encode()).hexdigest()[:8], 16) % 10000) + revision
+        reference_uploaded_name: str | None = None
+        workflow: dict[str, Any]
         if use_flux:
             active_model = self.flux_model
             workflow = {
@@ -133,12 +141,6 @@ class ComfyUIHttpAdapter:
                 "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["11", 0]}},
                 "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": frame_id, "images": ["8", 0]}},
             }
-            if reference_image_path:
-                uploaded_name = self._upload_image_to_comfy(Path(reference_image_path))
-                if uploaded_name:
-                    workflow["12"] = {"class_type": "LoadImage", "inputs": {"image": uploaded_name}}
-                    workflow["5"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["12", 0], "vae": ["11", 0]}}
-                    workflow["3"]["inputs"]["denoise"] = float(denoise if denoise is not None else 0.65)
         elif use_sdxl:
             workflow = {
                 "3": {
@@ -156,7 +158,7 @@ class ComfyUIHttpAdapter:
                         "latent_image": ["5", 0],
                     },
                 },
-                "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": self.model_id}},
+                "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": resolve_comfyui_checkpoint(model_name, self.base_url)[0]}},
                 "5": {"class_type": "EmptyLatentImage", "inputs": {"width": 896, "height": 512, "batch_size": 1}},
                 "6": {"class_type": "CLIPTextEncode", "inputs": {"text": pos_prompt, "clip": ["4", 1]}},
                 "7": {"class_type": "CLIPTextEncode", "inputs": {"text": neg_prompt, "clip": ["4", 1]}},
@@ -189,6 +191,15 @@ class ComfyUIHttpAdapter:
                 "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["11", 0]}},
                 "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": frame_id, "images": ["8", 0]}},
             }
+        if reference_image_path:
+            reference_uploaded_name = self._upload_image_to_comfy(Path(reference_image_path))
+            if reference_uploaded_name:
+                vae_source = ["4", 2] if use_sdxl and not use_flux else ["11", 0]
+                workflow["12"] = {"class_type": "LoadImage", "inputs": {"image": reference_uploaded_name}}
+                workflow["13"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["12", 0], "vae": vae_source}}
+                workflow["3"]["inputs"]["latent_image"] = ["13", 0]
+                workflow["3"]["inputs"]["denoise"] = float(denoise if denoise is not None else 0.65)
+
         payload = json.dumps({"prompt": workflow}).encode("utf-8")
         req = urllib.request.Request(f"{self.base_url}/prompt", data=payload, headers={"Content-Type": "application/json"}, method="POST")
         t0 = time.monotonic()
@@ -218,6 +229,8 @@ class ComfyUIHttpAdapter:
                         "is_placeholder": False,
                         "checksum_sha256": checksum,
                         "elapsed_ms": round((time.monotonic() - t0) * 1000, 2),
+                        "reference_image_path": reference_image_path,
+                        "reference_uploaded": reference_uploaded_name,
                     }
         raise AdapterUnavailableError(f"ComfyUI timed out waiting for prompt_id={prompt_id}")
 
@@ -251,7 +264,9 @@ class LocalPlaceholderAdapter:
         reference_image_path: str | None = None,
         denoise: float | None = None,
     ) -> dict[str, Any]:
-        import hashlib, textwrap
+        import hashlib
+        import textwrap
+
         from PIL import Image, ImageDraw, ImageFont
         seed_src = f"{scene_id}:{shot_id}:{frame_id}:{revision}:{prompt}".encode("utf-8")
         seed = int.from_bytes(hashlib.sha256(seed_src).digest()[:3], "big")

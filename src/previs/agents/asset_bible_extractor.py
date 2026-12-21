@@ -61,8 +61,8 @@ def extract_assets_from_screenplay(
                     f"{shot.get('action_text','')} {shot.get('dialogue_text','')}"
                     for shot in scene.get("shots") or []
                 ).lower()
-                names = [asset.identity.canonical_name.lower(), *(a.lower() for a in asset.identity.aliases)]
-                if any(name and name in blob for name in names):
+                name_variants = [asset.identity.canonical_name.lower(), *(a.lower() for a in asset.identity.aliases)]
+                if any(name and name in blob for name in name_variants):
                     asset.identity.scene_occurrences.append(SceneOccurrence(scene_id=scene_id))
                     present.add(scene_id)
 

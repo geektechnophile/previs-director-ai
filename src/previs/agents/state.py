@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from typing import Any, Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -47,6 +48,7 @@ class AgentRunState(BaseModel):
         "budget_exhausted",
         "max_steps_reached",
         "failed",
+        "backend_unavailable",
     ] = "initialized"
     step_count: int = 0
     max_steps: int = 8

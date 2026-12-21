@@ -20,7 +20,7 @@ def _noise_image(seed: int, size: int = _NOISE_CELLS) -> Image.Image:
     rng = random.Random(seed)
     raw = bytes(rng.randrange(256) for _ in range(size * size))
     small = Image.frombytes("L", (size, size), raw)
-    return small.resize((_MAP_SIZE, _MAP_SIZE), Image.BILINEAR)
+    return small.resize((_MAP_SIZE, _MAP_SIZE), Image.Resampling.BILINEAR)
 
 
 def _seed_for(material_id: str, salt: str) -> int:

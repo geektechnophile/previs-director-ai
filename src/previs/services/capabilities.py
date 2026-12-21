@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import operator
 import os
+import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -45,7 +48,56 @@ def _ffmpeg_available() -> bool:
     return _has_module("imageio_ffmpeg")
 
 
-def build_capability_report() -> dict[str, Any]:
+def probe_comfyui_object_info(timeout_s: float = 2.0) -> dict[str, Any]:
+    """Live ComfyUI introspection: object_info node classes + checkpoint list.
+
+    Uses the same candidate URLs as the image adapter so the report reflects
+    what the adapter would actually reach. When no server answers, returns
+    reachable=False with the attempted candidates (honest offline state).
+    """
+    import json
+    import urllib.error
+    import urllib.request
+
+    from previs.model_adapters.registry import _comfyui_candidates
+
+    try:
+        from previs.config.settings import get_settings
+
+        configured = get_settings().comfyui_url
+    except Exception:
+        configured = os.getenv("PREVIS_COMFYUI_URL", "")
+
+    candidates = _comfyui_candidates(configured)
+    for url in candidates:
+        try:
+            with urllib.request.urlopen(f"{url}/object_info", timeout=timeout_s) as resp:
+                data = json.load(resp)
+            if not isinstance(data, dict) or not data:
+                continue
+            checkpoints: list[str] = []
+            loader = data.get("CheckpointLoaderSimple") or {}
+            try:
+                checkpoints = list(((loader.get("input") or {}).get("required") or {}).get("ckpt_name", [[]])[0] or [])
+            except Exception:
+                checkpoints = []
+            return {
+                "reachable": True,
+                "base_url": url,
+                "node_class_count": len(data),
+                "checkpoints": checkpoints,
+                "has": {
+                    "CheckpointLoaderSimple": "CheckpointLoaderSimple" in data,
+                    "KSampler": "KSampler" in data,
+                    "IPAdapter": any("IPAdapter" in k for k in data),
+                },
+            }
+        except Exception:
+            continue
+    return {"reachable": False, "candidates": candidates, "node_class_count": 0, "checkpoints": [], "has": {}}
+
+
+def build_capability_report(probe_live: bool = False) -> dict[str, Any]:
     """Report what is actually available in this process/environment.
 
     This is the single source used by health endpoints, the Studio badge and
@@ -53,6 +105,10 @@ def build_capability_report() -> dict[str, Any]:
     default prototype path can execute it without an unconfigured external
     service. External-service integrations are ``adapter_required`` or
     ``partial`` and must say so.
+
+    With ``probe_live=True`` (used by the /capabilities endpoint) the report
+    carries a ``live`` block with a real ComfyUI ``object_info`` probe so the
+    payload reflects current runtime state, not just configuration.
     """
 
     has_trimesh = _has_module("trimesh")
@@ -218,7 +274,7 @@ def build_capability_report() -> dict[str, Any]:
             ("tests/test_full_claim_adapters.py",),
         ),
     ]
-    return {
+    report: dict[str, Any] = {
         "profile": "local-prototype",
         "capabilities": [c.as_dict() for c in capabilities],
         "counts": {
@@ -226,6 +282,12 @@ def build_capability_report() -> dict[str, Any]:
             for status in ("implemented", "partial", "adapter_required", "not_implemented")
         },
     }
+    if probe_live:
+        try:
+            report["live"] = {"comfyui_object_info": probe_comfyui_object_info()}
+        except Exception as exc:  # probing must never break the endpoint
+            report["live"] = {"comfyui_object_info": {"reachable": False, "error": str(exc)}}
+    return report
 
 
 # Claims that must never be advertised unless the corresponding capability is
@@ -250,13 +312,78 @@ PHANTOM_CLAIM_PHRASES = (
 )
 
 
+METRIC_OPERATORS = {
+    ">=": operator.ge,
+    "<=": operator.le,
+    ">": operator.gt,
+    "<": operator.lt,
+    "==": operator.eq,
+}
+
+
+def parse_evaluation_metrics(evaluation_text: str) -> dict[str, Any]:
+    """Extract the machine-readable metrics block from docs/evaluation.md.
+
+    The block lives between ``<!-- metrics:start -->`` and
+    ``<!-- metrics:end -->`` markers as a fenced JSON object mapping
+    metric name -> {threshold, measured, operator, cases, test}.
+    Raises ValueError when the block is missing or malformed so the
+    claims gate fails loudly instead of silently skipping metrics.
+    """
+
+    start = evaluation_text.find("<!-- metrics:start -->")
+    end = evaluation_text.find("<!-- metrics:end -->")
+    if start < 0 or end < 0 or end <= start:
+        raise ValueError("metrics block markers not found in evaluation.md")
+    match = re.search(r"```json\s*(\{.*?\})\s*```", evaluation_text[start:end], re.DOTALL)
+    if not match:
+        raise ValueError("metrics JSON block not found between markers")
+    data = json.loads(match.group(1))
+    if not isinstance(data, dict) or not data:
+        raise ValueError("metrics block must be a non-empty JSON object")
+    return data
+
+
+def check_evaluation_metrics(metrics: dict[str, Any], base: Path) -> list[str]:
+    """Validate published thresholds: structure, test refs, and no regression
+    (measured must satisfy threshold under the metric's operator)."""
+
+    issues: list[str] = []
+    for name in sorted(metrics):
+        spec = metrics[name]
+        if not isinstance(spec, dict):
+            issues.append(f"evaluation metric {name!r} must be an object")
+            continue
+        missing = [k for k in ("threshold", "measured", "test") if k not in spec]
+        if missing:
+            issues.append(f"evaluation metric {name!r} missing fields: {missing}")
+            continue
+        op_name = str(spec.get("operator", ">="))
+        op = METRIC_OPERATORS.get(op_name)
+        if op is None:
+            issues.append(f"evaluation metric {name!r} has unsupported operator {op_name!r}")
+            continue
+        if not (base / str(spec["test"])).exists():
+            issues.append(f"evaluation metric {name!r} test ref missing: {spec['test']}")
+        try:
+            satisfied = op(float(spec["measured"]), float(spec["threshold"]))
+        except (TypeError, ValueError):
+            issues.append(f"evaluation metric {name!r} threshold/measured must be numeric")
+            continue
+        if not satisfied:
+            issues.append(
+                f"evaluation metric {name!r} regressed: measured {spec['measured']} "
+                f"does not satisfy {op_name} threshold {spec['threshold']}"
+            )
+    return issues
+
+
 def verify_claims(root: str | Path | None = None) -> dict[str, Any]:
     """Check documentation against the capability registry."""
 
     base = Path(root) if root is not None else Path.cwd()
     issues: list[str] = []
     report = build_capability_report()
-    by_id = {c["id"]: c for c in report["capabilities"]}
 
     readme = base / "README.md"
     if readme.exists():
@@ -287,4 +414,25 @@ def verify_claims(root: str | Path | None = None) -> dict[str, Any]:
         if cap["status"] == "implemented" and not cap.get("test_refs"):
             issues.append(f"{cap['id']} implemented without test_refs")
 
-    return {"ok": not issues, "issues": issues, "capabilities": report}
+    # Published evaluation metrics: thresholds are regression budgets. The
+    # measured values are recomputed by tests/test_evaluation_metrics.py;
+    # here we enforce that the block exists, references real tests, and
+    # that no published measured value sits below its threshold.
+    evaluation = base / "docs" / "evaluation.md"
+    metrics: dict[str, Any] = {}
+    if not evaluation.exists():
+        issues.append("docs/evaluation.md is missing")
+    else:
+        try:
+            metrics = parse_evaluation_metrics(evaluation.read_text(encoding="utf-8", errors="ignore"))
+        except Exception as exc:
+            issues.append(f"docs/evaluation.md metrics block invalid: {exc}")
+        else:
+            issues.extend(check_evaluation_metrics(metrics, base))
+
+    return {
+        "ok": not issues,
+        "issues": issues,
+        "capabilities": report,
+        "metrics": {"count": len(metrics), "names": sorted(metrics)},
+    }

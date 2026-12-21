@@ -137,7 +137,10 @@ class GeometryAgent:
         preserved in attempt_info — never silent.
         """
 
-        from previs.model_adapters.image3d import ImageTo3DHttpAdapter, ImageTo3DUnavailableError
+        from previs.model_adapters.image3d import (
+            ImageTo3DHttpAdapter,
+            ImageTo3DUnavailableError,
+        )
 
         attempt: dict[str, Any] = {"attempted": True, "configured": False}
         adapter = ImageTo3DHttpAdapter()

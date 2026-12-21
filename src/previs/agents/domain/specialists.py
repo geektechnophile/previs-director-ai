@@ -1,20 +1,21 @@
 from __future__ import annotations
 
 from typing import Any
-from previs.domain.models.asset import UniversalAsset
-from previs.agents.geometry_agent import GeometryAgent
+
 from previs.agents.cad_agent import CADAgent
-from previs.agents.material_agent import MaterialAgent
-from previs.agents.structure_agent import StructureAgent
-from previs.agents.rigging_agent import RiggingAgent
-from previs.agents.simulation_agent import SimulationAgent
-from previs.agents.domain.human import evaluate_human_asset
 from previs.agents.domain.animal import evaluate_animal_asset
-from previs.agents.domain.plant import evaluate_plant_asset
-from previs.agents.domain.mechanical import evaluate_mechanical_asset
-from previs.agents.domain.product import evaluate_product_asset
 from previs.agents.domain.architecture import evaluate_architecture_asset
 from previs.agents.domain.environment import evaluate_environment_asset
+from previs.agents.domain.human import evaluate_human_asset
+from previs.agents.domain.mechanical import evaluate_mechanical_asset
+from previs.agents.domain.plant import evaluate_plant_asset
+from previs.agents.domain.product import evaluate_product_asset
+from previs.agents.geometry_agent import GeometryAgent
+from previs.agents.material_agent import MaterialAgent
+from previs.agents.rigging_agent import RiggingAgent
+from previs.agents.simulation_agent import SimulationAgent
+from previs.agents.structure_agent import StructureAgent
+from previs.domain.models.asset import UniversalAsset
 
 
 def _dispatch_domain_evaluator(asset: UniversalAsset) -> dict[str, Any]:

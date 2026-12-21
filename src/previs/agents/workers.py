@@ -89,12 +89,14 @@ IMAGE_NEGATIVE_PROMPTS: dict[str, str] = {
 }
 
 SLUGLINE_RE = re.compile(
-    r"^(INT\.|EXT\.|INT\./EXT\.|EXT\./INT\.|I/E\.)\s+.+",
+    r"^(INT\.|EXT\.|INT\./EXT\.|EXT\./INT\.|I/E\.)\s+.+"
+    r"|^(BEGIN MONTAGE|MONTAGE|SERIES OF SHOTS)\b.*$",
     re.IGNORECASE,
 )
 DIRECTIVE_RE = re.compile(r"^\[([A-Z_]+):\s*(.+)\]$")
 TRANSITION_RE = re.compile(
-    r"^(CUT TO:|FADE (IN|OUT)\.?|DISSOLVE TO:|SMASH CUT:|MATCH CUT:|JUMP CUT:?)$",
+    r"^(CUT TO:|CUT TO BLACK\.?|FADE (IN|OUT)\.?|FADE TO BLACK\.?|DISSOLVE TO:|"
+    r"SMASH CUT:|MATCH CUT:|JUMP CUT:?|SMOKE CUT:|INTERCUT( TO)?:?|END MONTAGE)$",
     re.IGNORECASE,
 )
 CAMERA_CUE_RE = re.compile(
@@ -104,7 +106,7 @@ CAMERA_CUE_RE = re.compile(
     r"crane shot|pan to|tilt to|push in|pull back)\b",
     re.IGNORECASE,
 )
-CHARACTER_CUE_RE = re.compile(r"^([A-Z][A-Z0-9 _'\-]{0,34})(?:\s*\([^)]*\))?(?:\s*\(CONT'?D\))?$")
+CHARACTER_CUE_RE = re.compile(r"^([A-Z][A-Z0-9 _'\-]{0,34})(?:\s*\([^)]*\))?(?:\s*\(CONT'?D\))?\s*(\^)?$")
 
 
 class PlannedShot(BaseModel):
@@ -421,7 +423,9 @@ class ScreenplayParserWorker:
 
             next_text = next((txt for _no, txt in meaningful[i + 1:] if txt), None)
             if _is_character_cue(line, next_text):
-                speaker = re.sub(r"\s*\([^)]*\)\s*$", "", line).strip()
+                speaker = re.sub(r"\s*\([^)]*\)\s*(\^)?$", "", line).strip()
+                if speaker.endswith("^"):
+                    speaker = speaker[:-1].strip()
                 parenthetical = ""
                 spoken: list[str] = []
                 start_line = line_no
@@ -439,6 +443,11 @@ class ScreenplayParserWorker:
                         d_line, next((txt for _no, txt in meaningful[i + 1:] if txt), None)
                     ):
                         break
+                    if d_line == "^^":
+                        # Fountain dual-dialogue column separator: not spoken text.
+                        end_line = d_line_no
+                        i += 1
+                        continue
                     if d_line.startswith("(") and d_line.endswith(")"):
                         parenthetical = d_line.strip()[1:-1].strip()
                     else:
@@ -560,9 +569,21 @@ class VisualCriticWorker:
                 gray = ImageOps.grayscale(img)
                 edge_std = ImageStat.Stat(gray.filter(ImageFilter.FIND_EDGES)).stddev[0]
                 luma_std = ImageStat.Stat(gray).stddev[0]
-            dim_score = 1.0 if (w >= 320 and h >= 180) else 0.4
+            dim_ok = w >= 320 and h >= 180
+            dim_score = 1.0 if dim_ok else 0.4
             detail_score = min(1.0, (edge_std / 25.0) * 0.5 + (luma_std / 40.0) * 0.5)
             score = round(0.4 * dim_score + 0.6 * detail_score, 3)
+            if not dim_ok:
+                # Hard floor: detail can never compensate for a frame that
+                # is too small to use (labelled-set false-pass fix).
+                return VisualCriticScore(
+                    passed=False,
+                    score=min(score, 0.4),
+                    byte_size=size,
+                    defect_reason="below_min_dimensions",
+                    method="pillow_edge_luma_critic",
+                    issues=["below_min_dimensions"],
+                )
             passed = score >= min_score
             defects = [] if passed else ["low_visual_detail_or_contrast"]
             return VisualCriticScore(
@@ -574,15 +595,15 @@ class VisualCriticWorker:
                 issues=defects,
             )
         except Exception:
-            score = 0.8 if size >= 1000 else 0.5
-            passed = score >= min_score
+            # Undecodable image: fail closed. (The previous size-based
+            # fallback could pass a truncated PNG with a valid header.)
             return VisualCriticScore(
-                passed=passed,
-                score=score,
+                passed=False,
+                score=0.1,
                 byte_size=size,
-                defect_reason="" if passed else "tiny_png_payload",
-                method="png_header_size_critic",
-                issues=[] if passed else ["tiny_png_payload"],
+                defect_reason="image_decode_failed",
+                method="pillow_edge_luma_critic",
+                issues=["image_decode_failed"],
             )
 
 

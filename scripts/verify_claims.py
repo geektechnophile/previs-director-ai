@@ -19,7 +19,7 @@ from previs.services.capabilities import verify_claims
 
 def main() -> int:
     result = verify_claims(ROOT)
-    print(json.dumps({"ok": result["ok"], "issues": result["issues"], "counts": result["capabilities"]["counts"]}, indent=2))
+    print(json.dumps({"ok": result["ok"], "issues": result["issues"], "counts": result["capabilities"]["counts"], "metrics": result.get("metrics", {})}, indent=2))
     return 0 if result["ok"] else 1
 
 

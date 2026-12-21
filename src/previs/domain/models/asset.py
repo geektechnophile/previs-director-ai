@@ -2,9 +2,15 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any, Literal
+
 from pydantic import BaseModel, Field
 
-from previs.domain.models.evidence import EvidenceSource, PropertyConflict, TrackedProperty, ValidationReport
+from previs.domain.models.evidence import (
+    EvidenceSource,
+    PropertyConflict,
+    TrackedProperty,
+    ValidationReport,
+)
 
 AssetDomain = Literal["biological", "non_biological", "environmental", "fictional_conceptual", "other"]
 AssetStatus = Literal["draft", "placeholder", "generated", "awaiting_approval", "approved", "rejected", "failed"]

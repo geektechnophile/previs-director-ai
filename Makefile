@@ -17,6 +17,8 @@ test:
 
 lint:
 	$(PYTHON) -m compileall -q src tests scripts
+	ruff check src tests scripts
+	mypy src/previs
 
 demo:
 	$(PYTHON) scripts/demo.py

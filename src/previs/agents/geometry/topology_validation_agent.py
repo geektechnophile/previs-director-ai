@@ -12,7 +12,7 @@ class TopologyValidationAgent:
         if not p.exists():
             return {"stage": "topology_validation", "valid": False, "reason": "mesh_not_found"}
         import trimesh
-        mesh = trimesh.load(str(p), force="mesh")
+        mesh: Any = trimesh.load(str(p), force="mesh")
         return {
             "stage": "topology_validation",
             "path": str(p),

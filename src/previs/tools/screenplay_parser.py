@@ -1,5 +1,7 @@
 import re
+
 from pydantic import BaseModel, Field
+
 from previs.config.settings import settings
 
 SLUGLINE_WITH_TOD_RE = re.compile(

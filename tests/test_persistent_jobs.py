@@ -56,7 +56,7 @@ def test_recover_marks_running_jobs_interrupted(tmp_path: Path):
         await asyncio.sleep(60)
         return {}
 
-    record = queue.submit(run_id="run_jobs2", job_type="test_slow", coro_factory=_work if False else _never)
+    record = queue.submit(run_id="run_jobs2", job_type="test_slow", coro_factory=_never)
     _wait_for(queue, record.job_id, "running")
 
     reopened = PersistentJobQueue(db_path=db)

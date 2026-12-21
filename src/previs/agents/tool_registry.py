@@ -117,7 +117,7 @@ def compute_actual_tool_cost_usd(
         critic = tool_output.get("critic") if isinstance(tool_output.get("critic"), dict) else {}
         for source in (tool_output, meta, critic):
             for key in ("actual_cost_usd", "provider_cost_usd", "cost_usd"):
-                val = source.get(key)
+                val = source.get(key) if isinstance(source, dict) else None
                 if isinstance(val, (int, float)) and val >= 0:
                     return float(val)
     if fallback_map and tool_name in fallback_map:

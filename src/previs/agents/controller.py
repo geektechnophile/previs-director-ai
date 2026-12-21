@@ -22,7 +22,6 @@ from previs.agents.tool_registry import (
     compute_actual_tool_cost_usd,
     validate_tool_call,
 )
-from previs.model_adapters.registry import AdapterUnavailableError
 from previs.agents.workers import (
     ContinuityAuditorWorker,
     RenderRouterWorker,
@@ -34,6 +33,7 @@ from previs.api.pause_state import wait_if_paused_async
 from previs.config.settings import settings
 from previs.flow_adapters.registry import resolve_persistence_adapter
 from previs.messaging.bus import get_event_bus
+from previs.model_adapters.registry import AdapterUnavailableError
 from previs.services.artifact_store import resolve_contained_path, validate_safe_id
 
 PlannerFn = Callable[[AgentRunState, dict[str, Any]], Awaitable[AgentDecision]]
@@ -69,7 +69,7 @@ async def execute_with_retry_and_timeout(coro_factory, timeout_s: float = 120.0,
             if attempt >= max_retries:
                 raise
             await asyncio.sleep(backoff_s * (2**attempt))
-    raise last_exc  # pragma: no cover
+    raise last_exc or RuntimeError("retry loop exited without an exception")  # pragma: no cover
 
 
 class DynamicToolExecutor:

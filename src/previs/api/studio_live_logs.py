@@ -1273,7 +1273,11 @@ _LATEST_SYS_METRICS = {
 }
 
 def _sys_metrics_loop():
-    import json as _json, os as _os, subprocess as _sp, time as _time, urllib.request as _req
+    import json as _json
+    import os as _os
+    import subprocess as _sp
+    import time as _time
+    import urllib.request as _req
 
     def _read_cpu():
         with open("/proc/stat", "r", encoding="utf-8") as f:
@@ -1377,7 +1381,12 @@ def _sys_metrics_loop():
 def _collect_sys_metrics_once() -> dict:
     """One-shot system metrics sample (CPU sampled over ~0.15s)."""
 
-    import json as _json, os as _os, shutil as _shutil, subprocess as _sp, time as _time, urllib.request as _req
+    import json as _json
+    import os as _os
+    import shutil as _shutil
+    import subprocess as _sp
+    import time as _time
+    import urllib.request as _req
 
     def _read_cpu():
         with open("/proc/stat", "r", encoding="utf-8") as f:

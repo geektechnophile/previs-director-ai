@@ -1,4 +1,5 @@
 from pydantic import BaseModel
+
 from previs.agents.continuity import ContinuityAuditReport, inspect_agent_continuity
 from previs.agents.replay import AgentReplayReport, build_agent_replay
 from previs.agents.state import AgentRunState

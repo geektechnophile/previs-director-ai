@@ -1,6 +1,9 @@
 from __future__ import annotations
+
 from typing import Any
+
 from previs.domain.models.asset import UniversalAsset
+
 
 def evaluate_environment_asset(asset: UniversalAsset) -> dict[str, Any]:
     return {

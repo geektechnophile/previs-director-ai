@@ -15,7 +15,11 @@ from previs.agents.evidence_search import (
     get_evidence_search_provider,
     parse_duckduckgo_html,
 )
-from previs.messaging.kafka_publisher import KafkaPublisher, KafkaUnavailableError, relay_outbox
+from previs.messaging.kafka_publisher import (
+    KafkaPublisher,
+    KafkaUnavailableError,
+    relay_outbox,
+)
 from previs.messaging.outbox import DurableOutboxBus
 
 DDG_HTML = """

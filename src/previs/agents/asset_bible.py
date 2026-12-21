@@ -1,16 +1,24 @@
 from __future__ import annotations
-from previs.agents.master_sheet_templates import build_master_sheet_prompt
 
 from datetime import datetime, timezone
 from pathlib import Path
 
 from previs.agents.asset_extractor import UniversalAssetExtractor
-from previs.agents.domain.specialists import enrich_assets_parallel, enrich_domain_spec
+from previs.agents.domain.specialists import enrich_assets_parallel
+from previs.agents.master_sheet_templates import build_master_sheet_prompt
 from previs.agents.reference_research import ReferenceResearchAgent
 from previs.agents.validation.gates import run_all_validation_gates
 from previs.domain.models.asset import ArtefactRecord, AssetBible, UniversalAsset
-from previs.model_adapters.registry import AdapterUnavailableError, resolve_image_adapter
-from previs.services.artifact_store import atomic_write_text, resolve_contained_path, sha256_file, validate_safe_id
+from previs.model_adapters.registry import (
+    AdapterUnavailableError,
+    resolve_image_adapter,
+)
+from previs.services.artifact_store import (
+    atomic_write_text,
+    resolve_contained_path,
+    sha256_file,
+    validate_safe_id,
+)
 
 
 def _bible_path(run_id: str) -> Path:
@@ -165,20 +173,19 @@ def render_master_sheet(run_id: str, asset: UniversalAsset, image_style: str, mo
         out_dir.mkdir(parents=True, exist_ok=True)
         out_path = out_dir / f"{angle}_rev{asset.revision}.png"
         try:
-            import inspect
-
-            render_kwargs = {
-                "out_path": out_path,
-                "scene_id": "ASSET",
-                "shot_id": asset.identity.asset_id,
-                "frame_id": f"{angle}_rev{asset.revision}",
-                "prompt": prompt,
-                "revision": asset.revision,
-                "model_name": model_name,
-            }
-            if "negative_prompt" in inspect.signature(adapter.render_to_png).parameters:
-                render_kwargs["negative_prompt"] = negative_prompt
-            meta = adapter.render_to_png(**render_kwargs)
+            # Uniform adapter protocol: every ImageAdapter accepts the full
+            # render_to_png signature — no inspect.signature guessing.
+            meta = adapter.render_to_png(
+                out_path=out_path,
+                scene_id="ASSET",
+                shot_id=asset.identity.asset_id,
+                frame_id=f"{angle}_rev{asset.revision}",
+                prompt=prompt,
+                revision=asset.revision,
+                model_name=model_name,
+                negative_prompt=negative_prompt,
+                image_style=image_style,
+            )
         except Exception as exc:  # per-angle failure must not abort the sheet silently
             failures.append(f"{angle}: {exc}")
             continue
