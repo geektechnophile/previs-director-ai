@@ -310,6 +310,27 @@ def _png_bytes(img) -> bytes:
     return buf.getvalue()
 
 
+def _comfyui_candidates(configured_url: str) -> list[str]:
+    """Ordered ComfyUI base URLs to probe for health.
+
+    The built-in default (``host.docker.internal:8188``) targets
+    API-in-Docker -> ComfyUI-on-host. When the API runs directly on the
+    host, that name usually does not resolve, so fall back to the
+    same-host address. Any other explicitly configured URL is respected
+    exactly as given (no surprise fallback).
+    """
+
+    from urllib.parse import urlparse
+
+    base = configured_url.rstrip("/")
+    candidates = [base]
+    if (urlparse(base).hostname or "").lower() == "host.docker.internal":
+        local = "http://127.0.0.1:8188"
+        if local not in candidates:
+            candidates.append(local)
+    return candidates
+
+
 def resolve_image_adapter(adapter_override: str | None = None, strict: bool | None = None) -> ImageAdapter:
     """Resolve an image adapter without pretending unavailable services ran.
 
@@ -335,17 +356,20 @@ def resolve_image_adapter(adapter_override: str | None = None, strict: bool | No
             raise AdapterUnavailableError("Placeholder backend requested while strict/real backend mode is enabled")
         return LocalPlaceholderAdapter()
     if backend in {"comfyui", "comfyui_http"}:
-        adapter = ComfyUIHttpAdapter()
-        if not adapter.health_check():
-            reason = (
-                f"ComfyUI unreachable at {adapter.base_url} "
-                "(set COMFYUI_URL or settings.image_endpoint_url to your ComfyUI address, "
-                "e.g. http://127.0.0.1:8188 on the same host or http://host.docker.internal:8188 from a container)"
-            )
-            if strict_mode or explicitly_requested:
-                raise AdapterUnavailableError(reason)
-            return LocalPlaceholderAdapter(fallback_reason=reason, requested_backend="comfyui")
-        return adapter
+        tried: list[str] = []
+        for candidate in _comfyui_candidates(ComfyUIHttpAdapter().base_url):
+            adapter = ComfyUIHttpAdapter(base_url=candidate)
+            tried.append(candidate)
+            if adapter.health_check():
+                return adapter
+        reason = (
+            f"ComfyUI unreachable at {', '.join(tried)} "
+            "(is ComfyUI running? set COMFYUI_URL to its address, "
+            "e.g. http://127.0.0.1:8188 on the same host or http://host.docker.internal:8188 from a container)"
+        )
+        if strict_mode or explicitly_requested:
+            raise AdapterUnavailableError(reason)
+        return LocalPlaceholderAdapter(fallback_reason=reason, requested_backend="comfyui")
     if backend == "gemini":
         raise AdapterUnavailableError("Gemini image adapter is not implemented in this codebase; configure ComfyUI or placeholder")
     raise AdapterUnavailableError(f"Unsupported image backend requested: {backend}")

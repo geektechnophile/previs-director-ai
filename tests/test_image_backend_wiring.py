@@ -208,3 +208,28 @@ def test_comfyui_adapter_actually_renders_flux(tmp_path: Path, mock_comfyui):
     assert _MockComfyUI.prompts, "adapter never called ComfyUI /prompt"
     workflow = _MockComfyUI.prompts[0]
     assert any(node.get("class_type") == "UnetLoaderGGUF" for node in workflow.values())
+
+
+def test_comfyui_candidates_default_falls_back_to_localhost():
+    from previs.model_adapters.registry import _comfyui_candidates
+
+    assert _comfyui_candidates("http://host.docker.internal:8188") == [
+        "http://host.docker.internal:8188",
+        "http://127.0.0.1:8188",
+    ]
+    # An explicitly configured non-default URL is respected as-is.
+    assert _comfyui_candidates("http://127.0.0.1:9999") == ["http://127.0.0.1:9999"]
+    assert _comfyui_candidates("http://192.168.1.50:8188/") == ["http://192.168.1.50:8188"]
+
+
+def test_resolve_falls_back_to_localhost_for_default_url(monkeypatch):
+    monkeypatch.delenv("PREVIS_IMAGE_BACKEND", raising=False)
+    monkeypatch.setenv("COMFYUI_URL", "http://host.docker.internal:8188")
+    monkeypatch.setattr(
+        ComfyUIHttpAdapter,
+        "health_check",
+        lambda self: self.base_url == "http://127.0.0.1:8188",
+    )
+    adapter = resolve_image_adapter(adapter_override="comfyui", strict=True)
+    assert isinstance(adapter, ComfyUIHttpAdapter)
+    assert adapter.base_url == "http://127.0.0.1:8188"
