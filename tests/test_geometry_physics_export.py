@@ -41,7 +41,7 @@ def test_proxy_box_geometry_and_static_physics():
     assert sim["executed"] is True
     assert asset.simulation.status == "completed"
     assert asset.simulation.parameters.get("density_source") == "category_estimate"
-    assert asset.simulation.parameters.get("solver_kind") == "static_checks_only"
+    assert asset.simulation.parameters.get("solver_kind") == "static_checks_tipover_contact"
 
 
 @pytest.mark.skipif(HAS_TRIMESH, reason="trimesh installed; geometry unavailable path not exercised")
@@ -110,4 +110,4 @@ def test_capability_report_matches_environment():
     by_id = {c["id"]: c for c in report["capabilities"]}
     assert by_id["proxy_geometry"]["status"] == ("implemented" if HAS_TRIMESH else "partial")
     assert by_id["animatic_mp4"]["status"] == ("implemented" if HAS_FFMPEG else "partial")
-    assert by_id["rigging"]["status"] == "not_implemented"
+    assert by_id["rigging"]["status"] == "partial"  # procedural skeletons for biological assets

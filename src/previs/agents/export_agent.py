@@ -75,7 +75,11 @@ def build_animatic_mp4(
     *,
     fps: int | None = None,
     frame_seconds: float | None = None,
+    scratch_audio: bool | None = None,
 ) -> dict[str, Any]:
+    # scratch_audio: when enabled the MP4 carries a silent AAC track so
+    # players/editors see a well-formed audio stream. It is a silent
+    # placeholder track (audio_mode="silent_scratch_track"), NOT dialogue.
     """Build a playable MP4 animatic when FFmpeg is available.
 
     Returns a structured result instead of raising for missing FFmpeg so the
@@ -120,6 +124,7 @@ def build_animatic_mp4(
     lines.append(f"file '{str(usable_frames[-1][1]).replace(chr(39), chr(92) + chr(39) + chr(39))}'")
     list_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+    use_scratch_audio = bool(settings.animatic_scratch_audio) if scratch_audio is None else bool(scratch_audio)
     final_path = exports_dir / "animatic.mp4"
     tmp_path = exports_dir / "animatic.tmp.mp4"
     cmd = [
@@ -131,16 +136,20 @@ def build_animatic_mp4(
         "0",
         "-i",
         str(list_path),
+    ]
+    if use_scratch_audio:
+        cmd += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100"]
+    cmd += [
         "-vf",
         _ffmpeg_filter(use_fps),
         "-c:v",
         "libx264",
         "-preset",
         "veryfast",
-        "-movflags",
-        "+faststart",
-        str(tmp_path),
     ]
+    if use_scratch_audio:
+        cmd += ["-map", "0:v", "-map", "1:a", "-c:a", "aac", "-shortest"]
+    cmd += ["-movflags", "+faststart", str(tmp_path)]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300, check=False)
     except Exception as exc:
@@ -172,6 +181,7 @@ def build_animatic_mp4(
         "frames_used": len(usable_frames),
         "fps": use_fps,
         "frame_seconds": seconds,
+        "audio_mode": "silent_scratch_track" if use_scratch_audio else "none",
         "ffmpeg": ffmpeg,
         "timestamp": datetime.now(UTC).isoformat(),
     }

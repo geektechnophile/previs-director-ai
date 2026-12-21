@@ -67,6 +67,12 @@ class Settings(BaseSettings):
 
     # Export
     ffmpeg_path: str = "ffmpeg"
+    animatic_scratch_audio: bool = False
+    # Optional evidence web-search provider ("none" | "duckduckgo"). The
+    # resolver itself never depends on a search provider being configured.
+    evidence_search_provider: str = "none"
+    # Optional Kafka relay for the durable outbox (messaging/kafka_publisher).
+    kafka_bootstrap_servers: str = ""
     animatic_fps: int = 12
     animatic_frame_seconds: float = 2.0
 

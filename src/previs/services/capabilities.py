@@ -58,7 +58,9 @@ def build_capability_report() -> dict[str, Any]:
     has_trimesh = _has_module("trimesh")
     has_cadquery = _has_module("cadquery")
     has_ffmpeg = _ffmpeg_available()
-    image3d_url = bool(os.getenv("PREVIS_IMAGE3D_URL"))
+    from previs.config.settings import settings as _settings
+
+    image3d_url = bool(os.getenv("PREVIS_IMAGE3D_URL") or getattr(_settings, "image3d_url", ""))
     comfyui_configured = bool(os.getenv("COMFYUI_URL") or os.getenv("PREVIS_IMAGE_BACKEND"))
 
     capabilities: list[Capability] = [
@@ -83,7 +85,10 @@ def build_capability_report() -> dict[str, Any]:
             "Reference evidence ingestion and conflict resolution",
             "partial",
             "upload_or_url_fetch+weighted_resolver",
-            ("No general web-search provider is bundled; sources must be supplied",),
+            (
+                "Optional DuckDuckGo search provider (EVIDENCE_SEARCH_PROVIDER=duckduckgo) finds candidates only",
+                "No other search provider is bundled; sources are human-reviewed before attach",
+            ),
             ("tests/test_evidence_conflicts.py",),
         ),
         Capability(
@@ -129,10 +134,13 @@ def build_capability_report() -> dict[str, Any]:
         Capability(
             "image_to_3d",
             "Reconstructed image-to-3D geometry",
-            "partial" if image3d_url else "not_implemented",
-            "optional_http_image3d_service",
-            ("No reconstruction model is bundled; configure PREVIS_IMAGE3D_URL",),
-            ("tests/test_geometry_physics_export.py",),
+            "partial" if image3d_url else "adapter_required",
+            "image3d_http",
+            (
+                "No reconstruction model is bundled; configure PREVIS_IMAGE3D_URL",
+                "Falls back to labelled proxy_box when the service is unavailable",
+            ),
+            ("tests/test_image3d_adapter.py", "tests/test_geometry_physics_export.py"),
         ),
         Capability(
             "cad_step",
@@ -144,26 +152,32 @@ def build_capability_report() -> dict[str, Any]:
         ),
         Capability(
             "pbr_materials",
-            "Material/PBR definitions",
-            "partial",
-            "material_specs",
-            ("Texture-map generation is not bundled",),
-            ("tests/test_camera_and_gates.py",),
+            "Material/PBR definitions and procedural maps",
+            "implemented",
+            "procedural_pbr_maps",
+            ("Maps are procedural (synthesised from declared parameters), not scanned textures",),
+            ("tests/test_rigging_materials.py", "tests/test_camera_and_gates.py"),
         ),
         Capability(
             "rigging",
-            "Rigging",
-            "not_implemented",
-            "none",
-            ("No skeleton/skin-weight solver is bundled",),
-            (),
+            "Rigging skeletons (biological assets)",
+            "partial",
+            "procedural_skeleton",
+            (
+                "Skeleton-only rigs; skin weights are not generated (proxy meshes are unskinned)",
+                "Static/non-biological assets are explicitly not_rigged",
+            ),
+            ("tests/test_rigging_materials.py",),
         ),
         Capability(
             "static_physics_checks",
             "Static mass/centre-of-mass/stability checks",
             "partial",
             "trimesh_static_checks",
-            ("Not a dynamic physics solver; requires a valid watertight mesh",),
+            (
+                "Static checks only (mass/CoM/tip-over/ground contact), not a dynamic solver",
+                "Density is a category estimate unless a sourced density property is attached",
+            ),
             ("tests/test_geometry_physics_export.py",),
         ),
         Capability(
@@ -171,7 +185,10 @@ def build_capability_report() -> dict[str, Any]:
             "Playable MP4 animatic export",
             "implemented" if has_ffmpeg else "partial",
             "ffmpeg_or_imageio_ffmpeg",
-            ("Requires ffmpeg or the optional imageio-ffmpeg extra",),
+            (
+                "Requires ffmpeg or the optional imageio-ffmpeg extra",
+                "Optional scratch-audio track is silent placeholder audio, not dialogue",
+            ),
             ("tests/test_geometry_physics_export.py",),
         ),
         Capability(
@@ -192,11 +209,13 @@ def build_capability_report() -> dict[str, Any]:
         ),
         Capability(
             "kafka_event_streaming",
-            "Kafka event streaming",
-            "not_implemented",
-            "none",
-            ("Memory bus plus durable SQLite outbox are implemented; Kafka is not wired",),
-            (),
+            "Kafka event streaming via outbox relay",
+            "adapter_required",
+            "kafka_outbox_relay",
+            (
+                "SQLite outbox is canonical; relay requires KAFKA_BOOTSTRAP_SERVERS + kafka-python (or injected producer)",
+            ),
+            ("tests/test_full_claim_adapters.py",),
         ),
     ]
     return {

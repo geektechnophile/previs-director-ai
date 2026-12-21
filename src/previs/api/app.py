@@ -23,6 +23,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         import logging
 
         logging.getLogger("previs").warning("config doctor issues: %s", doctor["issues"])
+    try:
+        from previs.services.job_queue import job_queue
+
+        _recovered = job_queue.recover_interrupted()
+        if _recovered:
+            import logging
+
+            logging.getLogger("previs").info("marked %s interrupted job(s) from previous process", _recovered)
+    except Exception:
+        pass
     collector = get_agent_telemetry_collector()
     await collector.ensure_attached()
     yield
@@ -42,12 +52,15 @@ async def healthz() -> dict[str, str]:
 
 
 @app.get("/health")
-async def health() -> dict[str, Any]:
+def health() -> dict[str, Any]:
+    from previs.services.adapter_probes import probe_adapters
+
     doctor = config_doctor()
     return {
         "status": "ok" if doctor["ok"] else "degraded",
         "config_doctor": doctor,
         "capability_counts": build_capability_report()["counts"],
+        "adapters": probe_adapters(),
     }
 
 

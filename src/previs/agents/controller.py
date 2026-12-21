@@ -199,6 +199,24 @@ class DynamicToolExecutor:
 
             audit = self.auditor.audit(scenes_raw, rejected)
             state.flagged_frames = list(audit.get("flagged_frames") or [])
+
+            # Continuity ledger (heuristic state tracking across scenes).
+            try:
+                from previs.agents.asset_bible import load_bible as _load_bible
+                from previs.agents.continuity import build_continuity_ledger
+
+                _bible = _load_bible(self.run_id)
+                _names = (
+                    {a.identity.asset_id: a.identity.canonical_name for a in _bible.assets}
+                    if _bible
+                    else {}
+                )
+                _ledger = build_continuity_ledger(scenes_raw, _names)
+                state.continuity_ledger = _ledger
+                state.continuity_changes = list(_ledger.get("changes") or [])
+            except Exception:
+                # Ledger is advisory context; never break inspection for it.
+                pass
             generated_ids = [str(f.get("frame_id")) for f in all_frames if f.get("frame_id")]
             state.scenes_count = len(scenes_raw)
             state.frames_count = len(all_frames)
@@ -219,6 +237,8 @@ class DynamicToolExecutor:
                 "manifest_ready": manifest_ready,
                 "animatic_media_ready": bool(isinstance(anim, dict) and anim.get("media_ready")),
                 "continuity_audit": audit,
+                "continuity_changes": state.continuity_changes,
+                "continuity_entity_count": len((state.continuity_ledger or {}).get("entities") or {}),
             }
 
         if tool_name == "generate_or_regen_frame":
@@ -242,10 +262,29 @@ class DynamicToolExecutor:
             base_p = build_continuity_injection(self.run_id, base_p)
             # Inject planned asset IDs so camera routing can match master-sheet angles.
             _doc_for_refs = await store.get_record(namespace=vault_ns, record_id=scene_id) or {}
+            _shot_speakers: list[str] = []
+            _matched_shot: dict | None = None
             for _shot in _doc_for_refs.get("planned_shots") or []:
-                if str(_shot.get("shot_id")) == shot_id and _shot.get("referenced_asset_ids"):
-                    base_p = f"{base_p} Assets: {', '.join(_shot['referenced_asset_ids'])}."
+                if str(_shot.get("shot_id")) == shot_id:
+                    _matched_shot = _shot
+                    if _shot.get("referenced_asset_ids"):
+                        base_p = f"{base_p} Assets: {', '.join(_shot['referenced_asset_ids'])}."
+                    _shot_speakers = [str(x) for x in (_shot.get("speakers") or [])]
                     break
+            # Continuity context: tracked state for this shot's entities.
+            try:
+                from previs.agents.continuity import continuity_context_for_entities
+
+                _entity_keys = [f"char:{s.upper()}" for s in _shot_speakers]
+                for _shot in _doc_for_refs.get("planned_shots") or []:
+                    if str(_shot.get("shot_id")) == shot_id:
+                        _entity_keys += [f"asset:{a}" for a in (_shot.get("referenced_asset_ids") or [])]
+                        break
+                _ctx = continuity_context_for_entities(state.continuity_ledger or {}, _entity_keys)
+                if _ctx:
+                    base_p = f"{base_p} {_ctx}"
+            except Exception:
+                pass
             if resolved_style in {"sketch_line_drawing", "clay_3d"}:
                 for _bad in ("photorealistic", "realistic", "cinematic photo", "35mm", "DSLR", "photograph", "cinematic"):
                     base_p = _re.sub(rf"\b{_re.escape(_bad)}\b", "", base_p, flags=_re.IGNORECASE)
@@ -293,10 +332,24 @@ class DynamicToolExecutor:
             defect = "" if passed else str(critic_result.get("defect_reason") or "visual_critic_failed")
             image_url = f"/runs/{self.run_id}/agent/artifacts/frames/{out_path.name}"
 
+            _camera_plan: dict[str, Any] = {}
+            if _matched_shot:
+                for _ck in ("lens_mm", "camera_height_m", "azimuth_deg", "elevation_deg", "framing", "movement", "axis_id", "axis_deg", "screen_direction", "camera_cue"):
+                    if _matched_shot.get(_ck) is not None:
+                        _camera_plan[_ck] = _matched_shot[_ck]
+            if not _camera_plan:
+                try:
+                    from previs.agents.workers import derive_camera_fields
+
+                    _camera_plan = derive_camera_fields("", full_prompt)
+                except Exception:
+                    _camera_plan = {}
+
             frame_record = {
                 "scene_id": scene_id,
                 "shot_id": shot_id,
                 "frame_id": frame_id,
+                "camera": _camera_plan,
                 "revision": rev,
                 "status": "approved" if passed else "flagged",
                 "prompt": full_prompt,

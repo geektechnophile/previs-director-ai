@@ -58,8 +58,19 @@ class GeometryAgent:
             }
 
         extents = self._extract_extents(asset)
-        asset.geometry.mode = "proxy_box"
-        mesh = trimesh.creation.box(extents=extents)
+        mesh = None
+        geometry_mode = "proxy_box"
+        backend = "trimesh_procedural"
+        image3d_attempt: dict[str, Any] = {"attempted": False}
+        if run_id:
+            mesh, geometry_mode, backend, image3d_attempt = self._try_image_to_3d(
+                asset, run_id=run_id, extents=extents, trimesh=trimesh
+            )
+        if mesh is None:
+            mesh = trimesh.creation.box(extents=extents)
+            geometry_mode = "proxy_box"
+            backend = "trimesh_procedural"
+        asset.geometry.mode = geometry_mode
         try:
             mesh.fix_normals()
         except ModuleNotFoundError:
@@ -92,8 +103,9 @@ class GeometryAgent:
         report: dict[str, Any] = {
             "stage": "geometry_3d",
             "executed": True,
-            "backend": "trimesh_procedural",
-            "geometry_mode": "proxy_box",
+            "backend": backend,
+            "geometry_mode": geometry_mode,
+            "image3d_attempt": image3d_attempt,
             "mesh_uri": str(out_glb) if out_glb else None,
             "obj_uri": str(out_obj) if out_obj else None,
             "checksum_sha256": checksum,
@@ -102,3 +114,64 @@ class GeometryAgent:
         }
         asset.geometry.topology_report["last_geometry_run"] = report
         return report
+
+    def _find_source_image(self, run_id: str, asset: UniversalAsset) -> Path | None:
+        """Locate the front master-sheet rendezvous image for reconstruction."""
+
+        from previs.services.artifact_store import resolve_contained_path
+
+        candidates = [
+            resolve_contained_path(run_id, "assets", asset.identity.asset_id, f"front_rev{asset.revision}.png"),
+            resolve_contained_path(run_id, "assets", f"{asset.identity.asset_id}_rev{asset.revision}.png"),
+        ]
+        for cand in candidates:
+            if cand.is_file():
+                return cand
+        return None
+
+    def _try_image_to_3d(self, asset: UniversalAsset, run_id: str, extents, trimesh):  # type: ignore[no-untyped-def]
+        """Route A: reconstruct via the configured image-to-3D service.
+
+        Returns (mesh, mode, backend, attempt_info). On any failure the
+        caller falls back to the labelled proxy box and the reason is
+        preserved in attempt_info — never silent.
+        """
+
+        from previs.model_adapters.image3d import ImageTo3DHttpAdapter, ImageTo3DUnavailableError
+
+        attempt: dict[str, Any] = {"attempted": True, "configured": False}
+        adapter = ImageTo3DHttpAdapter()
+        attempt["configured"] = adapter.configured
+        attempt["base_url"] = adapter.base_url or None
+        if not adapter.configured:
+            attempt["attempted"] = False
+            attempt["reason"] = "image-to-3D service not configured (PREVIS_IMAGE3D_URL unset); proxy_box used"
+            return None, "proxy_box", "trimesh_procedural", attempt
+        source = self._find_source_image(run_id, asset)
+        attempt["source_image"] = str(source) if source else None
+        if source is None:
+            attempt["reason"] = "no master-sheet source image for asset; proxy_box used"
+            return None, "proxy_box", "trimesh_procedural", attempt
+        try:
+            import io
+
+            target_max = float(max(extents))
+            glb_bytes = adapter.generate_glb_bytes(source, scale_m=target_max)
+            loaded = trimesh.load(io.BytesIO(glb_bytes), file_type="glb", force="mesh")
+            if hasattr(loaded, "dump"):  # Scene -> single mesh
+                loaded = loaded.dump(concatenate=True)
+            if not hasattr(loaded, "extents") or float(max(loaded.extents)) <= 0:
+                raise ValueError("reconstructed mesh has no positive extents")
+            factor = target_max / float(max(loaded.extents))
+            if abs(factor - 1.0) > 1e-9:
+                loaded.apply_scale(factor)
+            attempt.update({"ok": True, "scale_factor": round(float(factor), 6), "target_max_extent_m": target_max})
+            return loaded, "image_to_3d", "image3d_http", attempt
+        except ImageTo3DUnavailableError as exc:
+            attempt["ok"] = False
+            attempt["reason"] = f"image-to-3D unavailable ({exc}); proxy_box used"
+            return None, "proxy_box", "trimesh_procedural", attempt
+        except Exception as exc:  # malformed GLB etc. — labelled fallback
+            attempt["ok"] = False
+            attempt["reason"] = f"image-to-3D result unusable ({exc}); proxy_box used"
+            return None, "proxy_box", "trimesh_procedural", attempt

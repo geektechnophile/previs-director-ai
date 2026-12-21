@@ -360,6 +360,31 @@ def split_asset(run_id: str, asset_id: str, req: SplitAssetRequest) -> dict[str,
     return {"split": True, "asset": copy.model_dump(), "source_asset_id": asset_id}
 
 
+class EvidenceSearchRequest(BaseModel):
+    query: str
+    max_results: int = 5
+
+
+@router.post("/{asset_id}/evidence/search")
+def search_asset_evidence(run_id: str, asset_id: str, req: EvidenceSearchRequest) -> dict[str, Any]:
+    """Find candidate evidence sources for an asset (nothing is applied).
+
+    Returns labelled candidates from the configured search provider;
+    attaching a chosen source still goes through POST .../evidence.
+    """
+
+    from previs.agents.evidence_search import EvidenceSearchUnavailable, search_evidence
+
+    bible = load_bible(run_id)
+    if not bible:
+        raise HTTPException(status_code=404, detail="AssetBible not found")
+    _get_asset(bible, asset_id)
+    try:
+        return search_evidence(req.query, max_results=max(1, min(int(req.max_results or 5), 20)))
+    except EvidenceSearchUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
 @router.post("/{asset_id}/evidence")
 def attach_evidence(run_id: str, asset_id: str, req: EvidenceRequest) -> dict[str, Any]:
     """Attach evidence (datasheet text and/or explicit properties) and resolve conflicts."""

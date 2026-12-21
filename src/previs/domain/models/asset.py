@@ -47,7 +47,7 @@ class GeometrySpec(BaseModel):
     view_reconstruction_manifest: list[dict[str, Any]] = Field(default_factory=list)
     # "reconstructed" (image-to-3D/CAD), "proxy_box" (labelled bounding box,
     # NOT a reconstruction), or "none" (no geometry yet).
-    mode: Literal["reconstructed", "proxy_box", "cad", "none"] = "none"
+    mode: Literal["reconstructed", "proxy_box", "cad", "none", "image_to_3d"] = "none"
     source_image_uris: list[str] = Field(default_factory=list)
 
 

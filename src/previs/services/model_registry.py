@@ -47,8 +47,6 @@ class ModelCapabilityRegistry:
         )
         for mod, bid in [
             ("cad", "cad_parametric_stub"),
-            ("texture", "pbr_procedural_maps"),
-            ("rigging", "skeleton_stub"),
             ("simulation", "rigid_body_stub"),
         ]:
             self._caps[bid] = BackendCapability(
@@ -58,6 +56,23 @@ class ModelCapabilityRegistry:
                 cost_per_call_usd=0.0,
                 metadata={"note": "Install engine adapter (Blender/Open3D/MuJoCo/CadQuery) to enable live execution"},
             )
+        # Procedural generators run locally with core dependencies only.
+        self._caps["pbr_procedural_maps"] = BackendCapability(
+            backend_id="pbr_procedural_maps",
+            modality="texture",
+            available=True,
+            endpoint="local://pillow_procedural_maps",
+            cost_per_call_usd=0.0,
+            metadata={"mode": "procedural_v1", "maps": ["base_color", "roughness", "normal"], "size": 256},
+        )
+        self._caps["skeleton_stub"] = BackendCapability(
+            backend_id="skeleton_stub",
+            modality="rigging",
+            available=True,
+            endpoint="local://procedural_skeleton",
+            cost_per_call_usd=0.0,
+            metadata={"mode": "procedural_skeleton_v1", "skin_weights": "not_generated_requires_skinned_mesh"},
+        )
 
     def get(self, backend_id: str) -> BackendCapability | None:
         return self._caps.get(backend_id)
@@ -73,6 +88,6 @@ model_registry = ModelCapabilityRegistry()
 
 def capability_status_report() -> dict[str, dict[str, object]]:
     return {
-        "pbr_procedural_maps": {"available": False, "blocker": "pending_shader_backend"},
-        "skeleton_stub": {"available": False, "blocker": "pending_rigging_solver"},
+        "pbr_procedural_maps": {"available": True, "mode": "procedural_v1"},
+        "skeleton_stub": {"available": True, "mode": "procedural_skeleton_v1"},
     }

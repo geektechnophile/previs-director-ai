@@ -59,6 +59,10 @@ class AgentRunState(BaseModel):
     rejected_frames: list[dict[str, Any]] = Field(default_factory=list)
     flagged_frames: list[dict[str, Any]] = Field(default_factory=list)
     unlocked_continuity_scenes: list[str] = Field(default_factory=list)
+    # Heuristic continuity ledger (agents/continuity.py): per-entity tracked
+    # state (condition/wardrobe/carrying/damage) + detected changes.
+    continuity_ledger: dict[str, Any] = Field(default_factory=dict)
+    continuity_changes: list[dict[str, Any]] = Field(default_factory=list)
     animatic_ready: bool = False
     last_error: str | None = None
     history: list[AgentStepRecord] = Field(default_factory=list)

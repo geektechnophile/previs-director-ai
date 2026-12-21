@@ -268,7 +268,12 @@ Mara grabs the gold neural drive as a security drone descends.</textarea>
       <button class="btn-primary" onclick="startRun()">Phase 2: Run Continuity Storyboard</button>
       <button class="btn-secondary" onclick="refreshAll()">Refresh All</button>
       <button class="btn-danger" onclick="resetRun()">Reset Phase 2 Run</button>
+      <button class="btn-secondary" onclick="loadSampleScript()">Load sample screenplay</button>
       <span id="statusMsg" style="font-size:12px;color:#94a3b8;"></span>
+    </div>
+
+    <div id="adapterStatus" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:4px 0 10px;" title="Live reachability of optional adapters, from GET /health">
+      <span style="font-size:12px;color:#94a3b8;">Adapters: checking…</span>
     </div>
 
     <div class="phase-box">
@@ -428,6 +433,19 @@ Mara grabs the gold neural drive as a security drone descends.</textarea>
           .map(r => `<span style="color:${r.passed ? '#34d399' : '#f87171'};margin-right:6px;">${esc(r.gate)}:${r.passed ? 'OK' : 'FAIL'}</span>`)
           .join("");
         const note = a.reviewer_note || "";
+        const evById = {};
+        (a.evidence || []).forEach(ev => { evById[ev.source_id] = ev; });
+        const propLines = (a.properties || [])
+          .filter(pr => (pr.evidence_refs && pr.evidence_refs.length) || pr.resolution_note || pr.provenance !== "estimated")
+          .map(pr => {
+            const srcs = (pr.evidence_refs || []).map(rid => {
+              const ev = evById[rid];
+              return ev ? `${ev.uri} [${ev.authority || "unverified"}${ev.source_hash ? ", sha " + String(ev.source_hash).slice(0, 8) : ""}]` : rid;
+            }).join("; ");
+            const conflict = pr.resolution_note ? ` <span style="color:#fbbf24;">⚠ ${esc(pr.resolution_note)}</span>` : "";
+            return `<div>• ${esc(pr.name)} = <b>${esc(String(pr.value ?? "—"))}${pr.unit ? " " + esc(pr.unit) : ""}</b> (${esc(pr.provenance || "estimated")}, conf ${typeof pr.confidence === "number" ? pr.confidence.toFixed(2) : "—"})${srcs ? ` ← ${esc(srcs)}` : ""}${conflict}</div>`;
+          }).join("");
+        const evidenceHtml = propLines ? `<div style="margin-top:6px;font-size:11px;color:#cbd5e1;border-top:1px solid #334155;padding-top:6px;"><b>Evidence</b>${propLines}</div>` : "";
 
         return `
         <div class="asset-card ${a.status === "approved" ? "approved" : ""}">
@@ -438,6 +456,7 @@ Mara grabs the gold neural drive as a security drone descends.</textarea>
             <div style="margin-top:4px;font-size:11px;color:#94a3b8;">Backend: ${esc(modelInfo)}${renderTime ? ` · <span style="color:#38bdf8;"><b>Time: ${renderTime}</b></span>` : ""}${isPlaceholder ? ' <b style="color:#fbbf24;">[PLACEHOLDER]</b>' : ''}</div>
             <div style="margin-top:4px;font-size:11px;">${gates}</div>
             ${note ? `<div style="margin-top:4px;font-size:11px;color:#fde68a;">${esc(note)}</div>` : ""}
+            ${evidenceHtml}
           </div>
           <div class="asset-actions">
             <input id="note_${esc(id)}" placeholder="Tweak note for regen..." value="${esc(note)}" />
@@ -466,6 +485,7 @@ Mara grabs the gold neural drive as a security drone descends.</textarea>
           <div class="frame-meta">
             <b>${f.scene_id} / ${f.shot_id} / ${f.frame_id}</b> (rev ${f.revision})<br/>
             Adapter: ${f.render_meta?.adapter || "local"} (${f.render_meta?.model_id || ""})<br/>
+            ${f.camera ? `📷 ${f.camera.lens_mm ?? "—"}mm · ${f.camera.framing || "—"} · ${f.camera.movement || "—"} · h=${f.camera.camera_height_m ?? "—"}m · az ${f.camera.azimuth_deg ?? "—"}° el ${f.camera.elevation_deg ?? "—"}°<br/>` : ""}
             Critic: ${f.critic?.passed ? "PASS" : "FLAGGED"} (${f.critic?.score ?? "—"})
           </div>
         </div>
@@ -517,6 +537,16 @@ Mara grabs the gold neural drive as a security drone descends.</textarea>
       renderTabs(data.history || []);
       renderLogs(data.history || []);
       renderFrames(data.history || []);
+    }
+
+    const SAMPLE_SCRIPT = `EXT. NEON ELEVATED STATION - NIGHT
+Lone courier Mara adjusts her black leather satchel beside her cracked smartwatch.
+INT. ABANDONED SERVER VAULT - NIGHT
+Mara grabs the gold neural drive as a security drone descends.`;
+
+    function loadSampleScript() {
+      document.getElementById("screenplayText").value = SAMPLE_SCRIPT;
+      document.getElementById("statusMsg").textContent = "Sample screenplay loaded.";
     }
 
     async function runPhase1() {
@@ -664,8 +694,39 @@ Mara grabs the gold neural drive as a security drone descends.</textarea>
       updateMetrics({ status: "idle", step_count: 0, max_steps: 0, scenes_count: 0, frames_count: 0, spent_budget_usd: 0, animatic_ready: false });
     }
 
+    function _chip(label, ok, detail) {
+      const color = ok === true ? "#14532d" : ok === false ? "#7f1d1d" : "#334155";
+      const txt = ok === true ? "✓" : ok === false ? "✗" : "–";
+      return `<span style="background:${color};color:#e2e8f0;border-radius:999px;padding:3px 10px;font-size:11px;">${txt} ${label}${detail ? ` (${detail})` : ""}</span>`;
+    }
+
+    async function refreshAdapterStatus() {
+      const el = document.getElementById("adapterStatus");
+      if (!el) return;
+      try {
+        const res = await fetch("/health");
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const h = await res.json();
+        const a = h.adapters || {};
+        const chips = [];
+        if (a.comfyui) chips.push(_chip("ComfyUI", a.comfyui.reachable, a.comfyui.reachable ? a.comfyui.reachable_url : `tried ${a.comfyui.candidates.join(", ")}`));
+        if (a.llm) chips.push(_chip("LLM planner", a.llm.enabled ? a.llm.reachable : null, a.llm.enabled ? a.llm.base_url : "deterministic profile"));
+        if (a.vlm) chips.push(_chip("VLM critic", a.vlm.enabled ? a.vlm.reachable : null, a.vlm.enabled ? "enabled" : "off"));
+        if (a.image_to_3d) chips.push(_chip("Image-to-3D", a.image_to_3d.enabled ? a.image_to_3d.reachable : null, a.image_to_3d.enabled ? a.image_to_3d.configured_url : "not configured"));
+        if (a.trimesh) chips.push(_chip("Trimesh", a.trimesh.installed));
+        if (a.cadquery) chips.push(_chip("CadQuery", a.cadquery.installed));
+        if (a.ffmpeg) chips.push(_chip("FFmpeg", a.ffmpeg.available));
+        if (a.kafka) chips.push(_chip("Kafka", a.kafka.enabled ? null : null, a.kafka.enabled ? a.kafka.bootstrap_servers : "outbox only"));
+        el.innerHTML = `<span style="font-size:12px;color:#94a3b8;">Adapters:</span>` + chips.join("");
+      } catch (e) {
+        el.innerHTML = `<span style="font-size:12px;color:#f87171;">Adapters: health check failed (${e.message})</span>`;
+      }
+    }
+
     renderTabs([]);
     refreshAll();
+    refreshAdapterStatus();
+    setInterval(refreshAdapterStatus, 15000);
     setInterval(() => {
       if (document.getElementById("autoPoll").checked) refreshAll();
     }, 1500);
@@ -859,6 +920,338 @@ Mara grabs the gold neural drive as a security drone descends.</textarea>
     })();
   </script>
 
+
+    <h2 style="margin-top:28px;">Stage outputs (inspector)</h2>
+    <div style="color:#94a3b8;font-size:13px;margin-bottom:10px;">Per-agent stage inspection for the current run — merged from the former /studio/stages page (that URL still works standalone).</div>
+    <style>
+  :root {
+    --bg: #0b1120; --panel: #111827; --card: #1e293b; --border: #334155;
+    --text: #f1f5f9; --muted: #94a3b8; --accent: #38bdf8; --ok: #22c55e; --warn: #f59e0b; --err: #ef4444;
+  }
+  * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+  body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; }
+  h1 { margin: 0 0 4px; font-size: 20px; color: var(--accent); }
+  .stg-subtitle { color: var(--muted); font-size: 13px; margin-bottom: 16px; }
+  .stg-bar { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
+  input { background: var(--panel); border: 1px solid var(--border); color: var(--text); padding: 8px 12px; border-radius: 6px; font-size: 14px; min-width: 220px; }
+  button { background: var(--accent); color: #0b1120; border: none; padding: 8px 14px; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 13px; }
+  button.secondary { background: var(--card); color: var(--text); border: 1px solid var(--border); }
+  .stg-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border); margin-bottom: 12px; flex-wrap: wrap; }
+  .stg-tab { padding: 9px 14px; cursor: pointer; border-radius: 8px 8px 0 0; background: transparent; color: var(--muted); border: 1px solid transparent; font-size: 13px; font-weight: 600; }
+  .stg-tab.active { background: var(--panel); color: var(--accent); border-color: var(--border); border-bottom-color: var(--panel); }
+  .stg-subtabs { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+  .stg-subtab { padding: 6px 12px; cursor: pointer; border-radius: 999px; background: var(--card); color: var(--muted); border: 1px solid var(--border); font-size: 12px; }
+  .stg-subtab.active { background: rgba(56, 189, 248, 0.16); color: var(--accent); border-color: var(--accent); }
+  .stg-panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; min-height: 360px; }
+  .stg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
+  .stg-card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+  .stg-card img { width: 100%; border-radius: 6px; border: 1px solid var(--border); margin-bottom: 8px; background: #020617; }
+  .stg-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+  .stg-ok { background: rgba(34,197,94,0.18); color: var(--ok); }
+  .stg-warn { background: rgba(245,158,11,0.18); color: var(--warn); }
+  .stg-err { background: rgba(239,68,68,0.18); color: var(--err); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; background: rgba(30,41,59,0.5); }
+  pre { background: #020617; border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow-x: auto; font-size: 12px; line-height: 1.5; max-height: 520px; }
+  .stg-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .stg-kpi { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+  .stg-kpi .stg-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .stg-kpi .stg-val { font-size: 20px; font-weight: 700; margin-top: 4px; }
+  .stg-empty { color: var(--muted); padding: 24px; text-align: center; }
+</style>
+    
+  
+
+  <div class="stg-bar">
+    <input id="stgRunId" value="run_live_001" placeholder="Enter run_id (e.g. run_live_001)" />
+    <button onclick="stgLoadRun()">Load Run Stages</button>
+    <button class="stg-secondary" onclick="window.location.href='/studio'">Back to /studio</button>
+    <span id="stgStatus" style="color:var(--muted);font-size:13px;"></span>
+  </div>
+
+  <div id="stgMainTabs" class="stg-tabs"></div>
+  <div id="stgSubTabs" class="stg-subtabs"></div>
+  <div id="stgContent" class="stg-panel"><div class="stg-empty">Enter a Run ID and click <b>Load Run Stages</b>.</div></div>
+
+
+    <script>
+const STG_STAGE_DEFS = [
+  { id: "orchestrator", label: "1. Orchestrator", subs: [
+      { id: "summary", label: "Run Summary" },
+      { id: "governance", label: "Budget & Kill-Switches" },
+      { id: "raw", label: "Raw State JSON" }
+  ]},
+  { id: "planner", label: "2. Planner / Router", subs: [
+      { id: "decisions", label: "Decisions Timeline" },
+      { id: "tools", label: "Tool Calls" }
+  ]},
+  { id: "parser", label: "3. Parser & Prompts", subs: [
+      { id: "scenes", label: "Scenes (SC_001..SC_N)" },
+      { id: "prompts", label: "Compiled Prompts" }
+  ]},
+  { id: "render", label: "4. Render & Critic", subs: [
+      { id: "gallery", label: "Rendered Frames" },
+      { id: "critic", label: "Critic Scores" },
+      { id: "meta", label: "Render Meta" }
+  ]},
+  { id: "continuity", label: "5. Continuity Auditor", subs: [
+      { id: "locks", label: "Scene Lock Status" },
+      { id: "audit", label: "Audit Report" }
+  ]},
+  { id: "animatic", label: "6. Animatic & Traces", subs: [
+      { id: "manifest", label: "Manifest Summary" },
+      { id: "traces", label: "Step Latency & Cost" }
+  ]}
+];
+
+let stgActiveMain = "orchestrator";
+let stgActiveSub = "summary";
+let stgRunData = null;
+
+
+
+function stgRenderTabs() {
+  const m = document.getElementById("stgMainTabs");
+  m.innerHTML = STG_STAGE_DEFS.map(t =>
+    `<div class="stg-tab stg-${t.id===stgActiveMain?'active':''}" onclick="stgSelectMain('${t.id}')">${t.stg-label}</div>`
+  ).join("");
+
+  const cur = STG_STAGE_DEFS.find(t => t.id === stgActiveMain);
+  const s = document.getElementById("stgSubTabs");
+  s.innerHTML = cur.subs.map(st =>
+    `<div class="stg-subtab stg-${st.id===stgActiveSub?'active':''}" onclick="stgSelectSub('${st.id}')">${st.stg-label}</div>`
+  ).join("");
+}
+
+function stgSelectMain(id) {
+  stgActiveMain = id;
+  stgActiveSub = STG_STAGE_DEFS.find(t => t.id === id).subs[0].id;
+  stgRenderTabs();
+  stgRenderContent();
+}
+
+function stgSelectSub(id) {
+  stgActiveSub = id;
+  stgRenderTabs();
+  stgRenderContent();
+}
+
+async function stgLoadRun() {
+  const runId = document.getElementById("stgRunId").value.trim();
+  if (!runId) return;
+  const statusEl = document.getElementById("stgStatus");
+  statusEl.textContent = "Loading...";
+  try {
+    const res = await fetch(`/runs/${encodeURIComponent(runId)}/agent/state`);
+    if (!res.stg-ok) throw new Error(`HTTP ${res.status}`);
+    stgRunData = await res.json();
+    statusEl.textContent = `Loaded ${runId} — status: ${stgRunData.status || stgRunData.state?.status || 'ok'}`;
+    stgRenderContent();
+  } catch (e) {
+    statusEl.textContent = `Error: ${e.message}`;
+    document.getElementById("stgContent").innerHTML = `<div class="stg-empty">Could not load run <b>${esc(runId)}</b> (${esc(e.message)}).</div>`;
+  }
+}
+
+function getState() {
+  if (!stgRunData) return null;
+  return stgRunData.state || stgRunData;
+}
+
+function stgRenderContent() {
+  const box = document.getElementById("stgContent");
+  const st = getState();
+  if (!st) {
+    box.innerHTML = `<div class="stg-empty">No run loaded yet. Click <b>Load Run Stages</b>.</div>`;
+    return;
+  }
+  const history = st.history || [];
+  const plannedShots = (() => {
+    for (let i = history.length - 1; i >= 0; i--) {
+      const ps = history[i]?.observation_summary?.planned_shots;
+      if (ps && ps.length) return ps;
+    }
+    return [];
+  })();
+  const frameSteps = history.filter(h => h.decision?.action?.tool_name === "generate_or_regen_frame" && h.tool_output?.frame_id);
+  const lockSteps = history.filter(h => h.decision?.action?.tool_name === "lock_scene_continuity");
+  const animStep = history.find(h => h.decision?.action?.tool_name === "build_animatic_manifest");
+
+  if (stgActiveMain === "orchestrator") {
+    if (stgActiveSub === "summary") {
+      box.innerHTML = `
+        <div class="stg-kpis">
+          <div class="stg-kpi"><div class="stg-label">Status</div><div class="stg-val">${esc(st.status)}</div></div>
+          <div class="stg-kpi"><div class="stg-label">Steps</div><div class="stg-val">${st.step_count} / ${st.max_steps}</div></div>
+          <div class="stg-kpi"><div class="stg-label">Scenes</div><div class="stg-val">${st.scenes_count}</div></div>
+          <div class="stg-kpi"><div class="stg-label">Frames</div><div class="stg-val">${st.frames_count}</div></div>
+          <div class="stg-kpi"><div class="stg-label">Spent USD</div><div class="stg-val">$${Number(st.spent_budget_usd||0).toFixed(4)}</div></div>
+          <div class="stg-kpi"><div class="stg-label">Animatic Ready</div><div class="stg-val">${st.animatic_ready ? "YES" : "NO"}</div></div>
+        </div>
+        <div class="stg-card"><b>Goal:</b> ${esc(st.goal)}</div>`;
+      return;
+    }
+    if (stgActiveSub === "governance") {
+      box.innerHTML = `<table>
+        <tr><th>Guardrail</th><th>Configured</th><th>Current</th><th>State</th></tr>
+        <tr><td>max_steps</td><td>${st.max_steps}</td><td>${st.step_count}</td><td><span class="stg-badge stg-ok">OK</span></td></tr>
+        <tr><td>max_budget_usd</td><td>$${st.max_budget_usd}</td><td>$${Number(st.spent_budget_usd||0).toFixed(4)}</td><td><span class="stg-badge stg-ok">OK</span></td></tr>
+        <tr><td>no_progress_streak</td><td>&lt; 3</td><td>${st.no_progress_streak}</td><td><span class="stg-badge stg-${st.no_progress_streak>0?'warn':'ok'}">${st.no_progress_streak>0?'WATCH':'CLEAR'}</span></td></tr>
+        <tr><td>last_state_fingerprint</td><td colspan="2"><code>${esc(st.last_state_fingerprint)}</code></td><td><span class="stg-badge stg-ok">TRACKED</span></td></tr>
+        <tr><td>last_error</td><td colspan="3">${esc(st.last_error || "None")}</td></tr>
+      </table>`;
+      return;
+    }
+    box.innerHTML = `<pre>${esc(JSON.stringify(st, null, 2))}</pre>`;
+    return;
+  }
+
+  if (stgActiveMain === "planner") {
+    if (stgActiveSub === "decisions") {
+      box.innerHTML = `<table>
+        <tr><th>Step</th><th>Status</th><th>Chosen Tool</th><th>Confidence</th><th>Reason</th></tr>
+        ${history.map(h => `<tr>
+          <td>${h.step_number}</td>
+          <td><span class="stg-badge stg-${h.decision?.status==='finish'?'ok':'warn'}">${esc(h.decision?.status)}</span></td>
+          <td><code>${esc(h.decision?.action?.tool_name || "—")}</code></td>
+          <td>${h.decision?.confidence ?? "—"}</td>
+          <td>${esc(h.decision?.reason || "")}</td>
+        </tr>`).join("")}
+      </table>`;
+      return;
+    }
+    box.innerHTML = `<table>
+      <tr><th>Step</th><th>Tool</th><th>Arguments</th><th>Rationale</th></tr>
+      ${history.filter(h => h.decision?.action).map(h => `<tr>
+        <td>${h.step_number}</td>
+        <td><code>${esc(h.decision.action.tool_name)}</code></td>
+        <td><pre style="margin:0;max-height:140px;">${esc(JSON.stringify(h.decision.action.arguments, null, 2))}</pre></td>
+        <td>${esc(h.decision.action.rationale || "")}</td>
+      </tr>`).join("")}
+    </table>`;
+    return;
+  }
+
+  if (stgActiveMain === "parser") {
+    if (stgActiveSub === "scenes") {
+      const grouped = {};
+      plannedShots.forEach(ps => {
+        grouped[ps.scene_id] = grouped[ps.scene_id] || { heading: ps.heading, shots: [] };
+        grouped[ps.scene_id].shots.push(ps);
+      });
+      box.innerHTML = Object.entries(grouped).map(([sid, info]) => `
+        <div class="stg-card" style="margin-bottom:10px;">
+          <div style="margin-bottom:6px;"><b>${esc(sid)}</b> — ${esc(info.heading)} <span class="stg-badge stg-ok">${info.shots.length} shots</span></div>
+          ${info.shots.map(sh => `<div style="font-size:13px;color:var(--muted);padding:3px 0;"><code>${esc(sh.shot_id)} / ${esc(sh.frame_id)}</code> — ${esc(sh.action_text)}</div>`).join("")}
+        </div>`).join("") || `<div class="stg-empty">No parsed scenes found.</div>`;
+      return;
+    }
+    box.innerHTML = `<table>
+      <tr><th>Scene / Shot</th><th>Frame</th><th>Compiled Prompt</th></tr>
+      ${plannedShots.map(sh => `<tr>
+        <td><code>${esc(sh.scene_id)} / ${esc(sh.shot_id)}</code></td>
+        <td><code>${esc(sh.frame_id)}</code></td>
+        <td>${esc(sh.compiled_prompt)}</td>
+      </tr>`).join("")}
+    </table>`;
+    return;
+  }
+
+  if (stgActiveMain === "render") {
+    if (stgActiveSub === "gallery") {
+      box.innerHTML = `<div class="stg-grid">${frameSteps.map(h => {
+        const o = h.tool_output;
+        return `<div class="stg-card">
+          <img src="${esc(o.image_url)}" alt="${esc(o.frame_id)}" loading="lazy" />
+          <div><b>${esc(o.scene_id)} / ${esc(o.frame_id)}</b> <span class="stg-badge stg-${o.critic?.passed?'ok':'err'}">${o.critic?.passed?'PASSED':'FLAGGED'}</span></div>
+          <div style="font-size:12px;color:var(--muted);margin-top:4px;">${esc(o.render_meta?.adapter)} · ${esc(o.render_meta?.model_id)}</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:4px;">${esc((o.prompt||'').slice(0,120))}</div>
+        </div>`;
+      }).join("")}</div>`;
+      return;
+    }
+    if (stgActiveSub === "critic") {
+      box.innerHTML = `<table>
+        <tr><th>Frame</th><th>Score</th><th>Pass</th><th>Bytes</th><th>Method</th><th>Defect</th></tr>
+        ${frameSteps.map(h => {
+          const c = h.tool_output.critic || {};
+          return `<tr>
+            <td><code>${esc(h.tool_output.frame_id)}</code></td>
+            <td><b>${c.score ?? "—"}</b></td>
+            <td><span class="stg-badge stg-${c.passed?'ok':'err'}">${c.passed?'PASS':'FAIL'}</span></td>
+            <td>${c.byte_size ?? 0}</td>
+            <td><code>${esc(c.method)}</code></td>
+            <td>${esc(c.defect_reason || "—")}</td>
+          </tr>`;
+        }).join("")}
+      </table>`;
+      return;
+    }
+    box.innerHTML = `<table>
+      <tr><th>Frame</th><th>Adapter</th><th>Model</th><th>Live Backend</th><th>Latency (ms)</th></tr>
+      ${frameSteps.map(h => {
+        const m = h.tool_output.render_meta || {};
+        return `<tr>
+          <td><code>${esc(h.tool_output.frame_id)}</code></td>
+          <td><code>${esc(m.adapter)}</code></td>
+          <td><code>${esc(m.model_id)}</code></td>
+          <td><span class="stg-badge stg-${m.live_backend?'ok':'warn'}">${m.live_backend?'LIVE GPU':'FALLBACK'}</span></td>
+          <td>${h.tool_output.latency_ms ?? "—"}</td>
+        </tr>`;
+      }).join("")}
+    </table>`;
+    return;
+  }
+
+  if (stgActiveMain === "continuity") {
+    if (stgActiveSub === "locks") {
+      box.innerHTML = `<table>
+        <tr><th>Step</th><th>Scene ID</th><th>Locked</th><th>Latency (ms)</th></tr>
+        ${lockSteps.map(h => `<tr>
+          <td>${h.step_number}</td>
+          <td><code>${esc(h.tool_output.scene_id)}</code></td>
+          <td><span class="stg-badge stg-ok">${h.tool_output.locked?'LOCKED':'OPEN'}</span></td>
+          <td>${h.tool_output.latency_ms ?? "—"}</td>
+        </tr>`).join("")}
+      </table>`;
+      return;
+    }
+    const lastAudit = history[history.length - 1]?.observation_summary?.continuity_audit || {};
+    box.innerHTML = `<pre>${esc(JSON.stringify(lastAudit, null, 2))}</pre>`;
+    return;
+  }
+
+  if (stgActiveMain === "animatic") {
+    if (stgActiveSub === "manifest") {
+      box.innerHTML = animStep
+        ? `<pre>${esc(JSON.stringify(animStep.tool_output, null, 2))}</pre>`
+        : `<div class="stg-empty">Animatic manifest not built yet.</div>`;
+      return;
+    }
+    box.innerHTML = `<table>
+      <tr><th>Step</th><th>Tool</th><th>Latency (ms)</th><th>Cost (USD)</th><th>Timestamp</th></tr>
+      ${history.map(h => `<tr>
+        <td>${h.step_number}</td>
+        <td><code>${esc(h.decision?.action?.tool_name || "finish")}</code></td>
+        <td>${h.tool_output?.latency_ms ?? 0}</td>
+        <td>$${Number(h.cost_delta_usd||0).toFixed(4)}</td>
+        <td style="font-size:12px;color:var(--muted);">${esc(h.timestamp_utc)}</td>
+      </tr>`).join("")}
+    </table>`;
+  }
+}
+
+stgRenderTabs();
+
+function stgSyncRunId() {
+  const main = document.getElementById("runId");
+  const stg = document.getElementById("stgRunId");
+  if (main && stg) stg.value = main.value;
+  stgLoadRun();
+}
+try { stgRenderTabs(); } catch (e) {}
+</script>
 </body>
 </html>
 """

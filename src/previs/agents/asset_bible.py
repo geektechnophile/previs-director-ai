@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from previs.agents.asset_extractor import UniversalAssetExtractor
-from previs.agents.domain.specialists import enrich_domain_spec
+from previs.agents.domain.specialists import enrich_assets_parallel, enrich_domain_spec
 from previs.agents.reference_research import ReferenceResearchAgent
 from previs.agents.validation.gates import run_all_validation_gates
 from previs.domain.models.asset import ArtefactRecord, AssetBible, UniversalAsset
@@ -44,10 +44,13 @@ class AssetExtractorAgent:
         assets = extractor.extract(screenplay_text=screenplay_text)
         for a in assets:
             researcher.flag_unknowns(a)
-            enrich_domain_spec(a)
+        # Specialist enrichment (geometry/materials/rigging/physics) runs
+        # with bounded parallelism and contained run paths.
+        enrich_assets_parallel(assets, run_id=run_id)
+        for a in assets:
             # Extraction is draft stage: estimates/unknowns are allowed but
             # recorded; approval is a separate human decision.
-            run_all_validation_gates(a, stage="draft")
+            run_all_validation_gates(a, stage="draft", run_id=run_id)
         bible = AssetBible(
             run_id=run_id,
             project_id=project_id,

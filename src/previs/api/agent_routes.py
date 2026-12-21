@@ -151,6 +151,37 @@ async def step_agent_once(run_id: str, req: AgentStartRequest) -> AgentStepResul
     return result
 
 
+@router.get("/jobs")
+async def list_run_jobs(run_id: str) -> dict[str, Any]:
+    """Persisted job records for this run (survive process restarts)."""
+
+    from previs.services.job_queue import job_queue
+
+    jobs = job_queue.list_for_run(run_id)
+    return {"run_id": run_id, "jobs": [j.model_dump() for j in jobs], "persistent": job_queue.persistent}
+
+
+@router.get("/jobs/{job_id}")
+async def get_run_job(run_id: str, job_id: str) -> dict[str, Any]:
+    from previs.services.job_queue import job_queue
+
+    job = job_queue.get(job_id)
+    if job is None or job.run_id != run_id:
+        raise HTTPException(status_code=404, detail="Job not found for this run")
+    return job.model_dump()
+
+
+@router.post("/jobs/{job_id}/cancel")
+async def cancel_run_job(run_id: str, job_id: str) -> dict[str, Any]:
+    from previs.services.job_queue import job_queue
+
+    job = job_queue.get(job_id)
+    if job is None or job.run_id != run_id:
+        raise HTTPException(status_code=404, detail="Job not found for this run")
+    cancelled = job_queue.cancel(job_id)
+    return {"job_id": job_id, "cancel_requested": cancelled, "status": job.status}
+
+
 @router.get("/state", response_model=AgentRunState)
 async def get_agent_state(run_id: str) -> AgentRunState:
     store = resolve_persistence_adapter()
