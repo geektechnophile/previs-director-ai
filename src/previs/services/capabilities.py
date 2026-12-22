@@ -200,13 +200,17 @@ def build_capability_report(probe_live: bool = False) -> dict[str, Any]:
         Capability(
             "image_generation_comfyui",
             "ComfyUI image generation",
-            "adapter_required" if not comfyui_configured else "partial",
+            "implemented" if comfyui_configured else "adapter_required",
             "comfyui_http",
             (
-                "Requires a reachable ComfyUI service and compatible workflows/models",
+                (
+                    "ComfyUI configured: bundled in the gpu docker-compose profile (service + checkpoint volume), or COMFYUI_URL points at an operator instance with compatible workflows/models"
+                    if comfyui_configured
+                    else "Requires a reachable ComfyUI service and compatible workflows/models (bundled in the gpu docker-compose profile, or set COMFYUI_URL)"
+                ),
                 "Cross-frame continuity uses previous-frame img2img chaining, scene-stable seeds and descriptive appearance locks; identity is not embedding-locked (no IP-Adapter in the default workflow)",
             ),
-            ("tests/test_api_contracts.py",),
+            ("tests/test_api_contracts.py", "tests/test_comfyui_phase2_e2e.py", "tests/test_phase_d_capabilities.py"),
         ),
         Capability(
             "visual_critic",

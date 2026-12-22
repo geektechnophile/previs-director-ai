@@ -25,6 +25,9 @@ services:
       EVIDENCE_SEARXNG_URL: ${EVIDENCE_SEARXNG_URL:-http://searxng:8080}
       # Outbox relay broker (bundled Redpanda, Kafka-compatible).
       KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-redpanda:9092}
+      # ComfyUI image backend endpoint (bundled by the gpu profile below;
+      # the default placeholder backend ignores it when ComfyUI is absent).
+      COMFYUI_URL: ${COMFYUI_URL:-http://comfyui:8188}
     depends_on:
       ollama:
         condition: service_healthy
@@ -32,6 +35,9 @@ services:
         condition: service_started
       redpanda:
         condition: service_started
+      comfyui:
+        condition: service_started
+        required: false
     ports:
       - "${PREVIS_PORT:-8000}:8000"
     volumes:
@@ -104,7 +110,29 @@ services:
       - redpanda_data:/var/lib/redpanda/data
     restart: unless-stopped
 
+  # ComfyUI image generation (GPU profile: `docker compose --profile gpu up`).
+    # Place a checkpoint compatible with the selected model into the
+    # comfyui_models volume (models/checkpoints/), e.g. an SDXL-turbo or
+    # FLUX.1-schnell GGUF; the adapter resolves installed checkpoints itself.
+  comfyui:
+    image: yanwk/comfyui:latest
+    container_name: previs-comfyui
+    profiles: ["gpu"]
+    ports:
+      - "8188:8188"
+    volumes:
+      - comfyui_models:/root/ComfyUI/models
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
+
 volumes:
   previs_data:
   ollama_data:
   redpanda_data:
+  comfyui_models:
