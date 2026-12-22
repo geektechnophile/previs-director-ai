@@ -235,7 +235,11 @@ export default function App() {
           data.state?.last_error ||
           data.last_error ||
           "Requested image backend (ComfyUI) is unreachable";
-        setStatusMsg(`Phase 2 stopped — image backend unavailable: ${errTxt}`);
+        setStatusMsg(
+          `Phase 2 stopped — image backend unavailable: ${errTxt}. ` +
+            `Fix: start ComfyUI with \`docker compose --profile gpu up -d\`, add a checkpoint to the comfyui_models volume, ` +
+            `or switch Image backend (Run inputs) to Placeholder.`
+        );
       } else {
         setStatusMsg(`Phase 2 finished: ${data.final_status} (${data.steps_executed} steps)`);
         setStoryboardTab("images");
@@ -247,6 +251,13 @@ export default function App() {
   }
 
   async function handleResetRun() {
+    if (
+      !window.confirm(
+        `Reset run ${runId()}?\n\nThis deletes the WHOLE run — Phase 1 assets, storyboard frames and agent logs — not just Phase 2. This cannot be undone.`
+      )
+    ) {
+      return;
+    }
     try {
       await resetAgent(runId());
     } catch {

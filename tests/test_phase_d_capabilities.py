@@ -47,11 +47,20 @@ def test_kafka_status_follows_broker_configuration(monkeypatch):
 # --- D1 ComfyUI --------------------------------------------------------------
 
 def test_comfyui_status_follows_configuration(monkeypatch):
+    import previs.services.capabilities as caps
+
+    monkeypatch.setattr(caps, "_comfyui_reachable", lambda: False)
     monkeypatch.delenv("COMFYUI_URL", raising=False)
     monkeypatch.delenv("PREVIS_IMAGE_BACKEND", raising=False)
     assert _status("image_generation_comfyui") == "adapter_required"
 
+    # Configured (compose always sets COMFYUI_URL) but no server answering
+    # must NOT claim implemented — Phase 2 would fail backend_unavailable
+    # while the badge says ready.
     monkeypatch.setenv("COMFYUI_URL", "http://comfyui:8188")
+    assert _status("image_generation_comfyui") == "adapter_required"
+
+    monkeypatch.setattr(caps, "_comfyui_reachable", lambda: True)
     assert _status("image_generation_comfyui") == "implemented"
 
 

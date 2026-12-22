@@ -92,7 +92,8 @@ absent). Covered by tests in this repo:
   room-clamped positions, lens widening when a wide shot cannot fit)
   (`tests/test_phase_c_camera_solver.py`).
 - **D1** — ComfyUI bundled under the compose `gpu` profile (status
-  follows `COMFYUI_URL`); **D2** — local TripoSR adapter (in-process,
+  follows a cached live reachability probe, not env vars alone —
+  compose always sets `COMFYUI_URL`, even with the profile off); **D2** — local TripoSR adapter (in-process,
   renderer-injectable) with HTTP-service and proxy-box fallbacks;
   **D3** — Kafka relay to the bundled Redpanda broker
   (`tests/test_phase_d_capabilities.py`).

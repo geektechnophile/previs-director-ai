@@ -110,6 +110,33 @@ def probe_comfyui_object_info(timeout_s: float = 2.0) -> dict[str, Any]:
     return {"reachable": False, "candidates": candidates, "node_class_count": 0, "checkpoints": [], "has": {}}
 
 
+_comfyui_probe_cache: dict[str, Any] = {"at": 0.0, "result": False}
+
+
+def _comfyui_reachable(ttl_s: float = 15.0) -> bool:
+    """Cached ComfyUI reachability for the capability status claim.
+
+    Reuses probe_comfyui_object_info (same candidate URLs the adapter
+    tries). The TTL keeps the frequently-polled metrics/report endpoints
+    snappy while still reflecting a server that is actually answering —
+    env-var configuration alone (compose always sets COMFYUI_URL, even
+    with the gpu profile off) must not claim "implemented".
+    """
+
+    import time
+
+    now = time.monotonic()
+    if now - float(_comfyui_probe_cache.get("at", 0.0)) < ttl_s:
+        return bool(_comfyui_probe_cache.get("result"))
+    try:
+        result = bool(probe_comfyui_object_info(timeout_s=1.0).get("reachable"))
+    except Exception:
+        result = False
+    _comfyui_probe_cache["at"] = now
+    _comfyui_probe_cache["result"] = result
+    return result
+
+
 def build_capability_report(probe_live: bool = False) -> dict[str, Any]:
     """Report what is actually available in this process/environment.
 
@@ -131,6 +158,7 @@ def build_capability_report(probe_live: bool = False) -> dict[str, Any]:
 
     image3d_url = bool(os.getenv("PREVIS_IMAGE3D_URL") or getattr(_settings, "image3d_url", ""))
     comfyui_configured = bool(os.getenv("COMFYUI_URL") or os.getenv("PREVIS_IMAGE_BACKEND"))
+    comfyui_reachable = _comfyui_reachable() if comfyui_configured else False
     llm_configured = bool(os.getenv("OLLAMA_URL"))
     vlm_enabled_flag = bool(getattr(_settings, "vlm_enabled", False))
     _search_provider = (getattr(_settings, "evidence_search_provider", "") or "").strip().lower()
@@ -200,13 +228,17 @@ def build_capability_report(probe_live: bool = False) -> dict[str, Any]:
         Capability(
             "image_generation_comfyui",
             "ComfyUI image generation",
-            "implemented" if comfyui_configured else "adapter_required",
+            "implemented" if comfyui_reachable else "adapter_required",
             "comfyui_http",
             (
                 (
-                    "ComfyUI configured: bundled in the gpu docker-compose profile (service + checkpoint volume), or COMFYUI_URL points at an operator instance with compatible workflows/models"
-                    if comfyui_configured
-                    else "Requires a reachable ComfyUI service and compatible workflows/models (bundled in the gpu docker-compose profile, or set COMFYUI_URL)"
+                    "ComfyUI server answering (bundled gpu docker-compose profile, or COMFYUI_URL operator instance with compatible workflows/models)"
+                    if comfyui_reachable
+                    else (
+                        "COMFYUI_URL is set but no ComfyUI server answered: start it (`docker compose --profile gpu up`) and add a checkpoint to the comfyui_models volume — until then Phase 2 stops with backend_unavailable (or use the Placeholder backend)"
+                        if comfyui_configured
+                        else "Requires a reachable ComfyUI service and compatible workflows/models (bundled in the gpu docker-compose profile, or set COMFYUI_URL)"
+                    )
                 ),
                 "Cross-frame continuity uses previous-frame img2img chaining, scene-stable seeds and descriptive appearance locks; identity is not embedding-locked (no IP-Adapter in the default workflow)",
             ),
