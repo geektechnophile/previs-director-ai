@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { formatDuration } from "../hooks/usePolling";
 import type { Asset, AssetBible } from "../types";
 import { GalleryPager } from "./GalleryPager";
+import { Lightbox } from "./Lightbox";
 
 interface Props {
   bible: AssetBible | null;
@@ -28,11 +29,13 @@ function AssetCard({
   asset,
   onApprove,
   onRegen,
+  onOpen,
   enterDelayMs = 0,
 }: {
   asset: Asset;
   onApprove: (assetId: string) => void;
   onRegen: (assetId: string, note: string) => void;
+  onOpen?: () => void;
   enterDelayMs?: number;
 }) {
   const [note, setNote] = useState(asset.reviewer_note || "");
@@ -86,7 +89,14 @@ function AssetCard({
       style={{ animationDelay: `${enterDelayMs}ms` }}
     >
       {imgUrl ? (
-        <img src={`${imgUrl}?rev=${asset.revision ?? 1}`} alt={name} loading="lazy" />
+        <img
+          src={`${imgUrl}?rev=${asset.revision ?? 1}`}
+          alt={name}
+          loading="lazy"
+          className="zoomable"
+          title="Click to enlarge"
+          onClick={onOpen}
+        />
       ) : (
         <div className="asset-noimg">Not rendered yet</div>
       )}
@@ -150,6 +160,7 @@ function AssetCard({
  * per-asset note/regen/approve actions. Ported from the legacy renderAssets.
  */
 export function AssetBiblePanel({ bible, onApprove, onRegen }: Props) {
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(8);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -214,6 +225,7 @@ export function AssetBiblePanel({ bible, onApprove, onRegen }: Props) {
                 asset={a}
                 onApprove={onApprove}
                 onRegen={onRegen}
+                onOpen={() => setLightboxIndex((page - 1) * pageSize + i)}
                 enterDelayMs={i * 70}
               />
             ))}
@@ -238,6 +250,22 @@ export function AssetBiblePanel({ bible, onApprove, onRegen }: Props) {
           </div>
         </div>
       )}
+      {lightboxIndex != null && renderedAll.length ? (
+        <Lightbox
+          images={renderedAll.map((a) => {
+            const li = latestImage(a);
+            const url = li?.uri || a.image_url || "";
+            const nm = a.identity?.canonical_name || a.identity?.asset_id || "master sheet";
+            return {
+              src: `${url}?rev=${a.revision ?? 1}`,
+              caption: `${a.identity?.asset_id || ""} · ${nm} · rev ${a.revision ?? 1} · ${a.status || ""}`,
+            };
+          })}
+          index={Math.min(lightboxIndex, renderedAll.length - 1)}
+          onClose={() => setLightboxIndex(null)}
+          onIndex={setLightboxIndex}
+        />
+      ) : null}
     </div>
   );
 }

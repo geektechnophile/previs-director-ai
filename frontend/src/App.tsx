@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   ApiError,
   approveAllAssets,
   approveAsset,
   approveShot,
+  cancelAgent,
   extractAndGenerate,
   getAgentState,
   getAssets,
@@ -17,6 +18,7 @@ import {
 import { AdapterChips } from "./components/AdapterChips";
 import { AgentLogsPanel } from "./components/AgentLogsPanel";
 import { AssetBiblePanel } from "./components/AssetBiblePanel";
+import { ConfirmModal } from "./components/ConfirmModal";
 import { FramesGrid } from "./components/FramesGrid";
 import { GenieHome, type StudioView } from "./components/GenieHome";
 import { GenieLamp } from "./components/GenieLamp";
@@ -93,6 +95,10 @@ export default function App() {
   const [agentState, setAgentState] = useState<AgentState | null>(null);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
+  const [phase1Busy, setPhase1Busy] = useState(false);
+  const [phase2Busy, setPhase2Busy] = useState(false);
+  const [showResetModal, setShowResetModal] = useState(false);
+  const phase1AbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     window.scrollTo({ top: 0 });
@@ -157,29 +163,49 @@ export default function App() {
   });
 
   async function handleRunPhase1() {
-    await withTimer("Phase 1: Extracting assets & generating master sheets", async () => {
-      try {
-        const data = await extractAndGenerate(runId(), {
-          project_id: controls.projectId.trim(),
-          screenplay_text: screenplay,
-          ...renderBody(),
-          generate_sheets: true,
-        });
-        setBible(data);
-        setMastersTab("masters");
-        return `Phase 1 done: ${data.assets?.length || 0} master sheets ready for HITL approval.`;
-      } catch (e) {
-        if (e instanceof ApiError) {
+    const ac = new AbortController();
+    phase1AbortRef.current = ac;
+    setPhase1Busy(true);
+    try {
+      await withTimer("Phase 1: Extracting assets & generating master sheets", async () => {
+        try {
+          const data = await extractAndGenerate(
+            runId(),
+            {
+              project_id: controls.projectId.trim(),
+              screenplay_text: screenplay,
+              ...renderBody(),
+              generate_sheets: true,
+            },
+            ac.signal,
+          );
+          setBible(data);
+          setMastersTab("masters");
+          return `Phase 1 done: ${data.assets?.length || 0} master sheets ready for HITL approval.`;
+        } catch (e) {
+          if (e instanceof DOMException && e.name === "AbortError") {
+            return "Phase 1 stopped by user.";
+          }
+          if (e instanceof ApiError) {
           const d = e.data as AssetBible | null;
           if (d && Array.isArray(d.assets)) {
             setBible(d);
             if (d.assets.length) setMastersTab("masters");
           }
-          return `Phase 1 FAILED (${e.status}): ${detailOf(e, "image backend unavailable")}. Make sure ComfyUI is running and COMFYUI_URL points at it, or choose the Placeholder backend.`;
+            return `Phase 1 FAILED (${e.status}): ${detailOf(e, "image backend unavailable")}. Make sure ComfyUI is running and COMFYUI_URL points at it, or choose the Placeholder backend.`;
+          }
+          throw e;
         }
-        throw e;
-      }
-    });
+      });
+    } finally {
+      setPhase1Busy(false);
+      phase1AbortRef.current = null;
+    }
+  }
+
+  function stopPhase1() {
+    phase1AbortRef.current?.abort();
+    setStatusMsg("Stopping Phase 1…");
   }
 
   async function handleApproveAsset(assetId: string) {
@@ -219,6 +245,7 @@ export default function App() {
   }
 
   async function handleStartRun() {
+    setPhase2Busy(true);
     setStatusMsg("Phase 2: Running continuity storyboard loop...");
     setStoryboardTab("logs");
     window.setTimeout(() => void refreshAll(), 300);
@@ -230,7 +257,11 @@ export default function App() {
         max_budget_usd: controls.maxBudget || 2.0,
         ...renderBody(),
       });
-      if (data.final_status === "backend_unavailable") {
+      if (data.final_status === "cancelled") {
+        setStatusMsg(
+          `Phase 2 stopped by user (cancelled after ${data.steps_executed} steps). Press the button again to resume.`,
+        );
+      } else if (data.final_status === "backend_unavailable") {
         const errTxt =
           data.state?.last_error ||
           data.last_error ||
@@ -246,18 +277,27 @@ export default function App() {
       }
     } catch (e) {
       setStatusMsg(`Phase 2 FAILED: ${detailOf(e, "unknown error")}`);
+    } finally {
+      setPhase2Busy(false);
+      await refreshAll();
     }
-    await refreshAll();
   }
 
-  async function handleResetRun() {
-    if (
-      !window.confirm(
-        `Reset run ${runId()}?\n\nThis deletes the WHOLE run — Phase 1 assets, storyboard frames and agent logs — not just Phase 2. This cannot be undone.`
-      )
-    ) {
-      return;
+  async function handleStopRun() {
+    try {
+      await cancelAgent(runId());
+      setStatusMsg("Stop requested — the loop finishes its current step, then stops.");
+    } catch (e) {
+      setStatusMsg(`Stop failed: ${detailOf(e, "cancel endpoint unreachable")}`);
     }
+  }
+
+  function handleResetRun() {
+    setShowResetModal(true);
+  }
+
+  async function confirmResetRun() {
+    setShowResetModal(false);
     try {
       await resetAgent(runId());
     } catch {
@@ -394,7 +434,6 @@ export default function App() {
 
   return (
     <>
-      <SysHud />
       <ImageHoverPreview />
       <div className="top-stack">
         <header className="topbar">
@@ -414,6 +453,7 @@ export default function App() {
             </span>
           </span>
           <span className="header-right">
+            <SysHud />
             <span className={badgeClass}>{badgeText}</span>
           </span>
         </header>
@@ -467,10 +507,27 @@ export default function App() {
                 >
                   {scriptDock}
                   <div className="panel-actions">
-                    <button className="btn-phase1" onClick={() => void handleRunPhase1()}>
-                      Phase 1: Extract &amp; Generate Master Sheets
-                    </button>
-                    <button className="btn-approve" onClick={() => void handleApproveAll()}>
+                    {phase1Busy ? (
+                      <button type="button" className="btn-phase1 btn-stop" onClick={stopPhase1}>
+                        ■ Stop Phase 1
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn-phase1"
+                        disabled={phase2Busy}
+                        title={phase2Busy ? "Phase 2 is running — stop it first" : undefined}
+                        onClick={() => void handleRunPhase1()}
+                      >
+                        Phase 1: Extract &amp; Generate Master Sheets
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-approve"
+                      disabled={phase1Busy || phase2Busy}
+                      onClick={() => void handleApproveAll()}
+                    >
                       Approve All Master Sheets
                     </button>
                     <span className="spacer" />
@@ -556,13 +613,35 @@ export default function App() {
                 >
                   {scriptDock}
                   <div className="panel-actions">
-                    <button className="btn-primary" onClick={() => void handleStartRun()}>
-                      Phase 2: Run Continuity Storyboard
-                    </button>
+                    {phase2Busy ? (
+                      <button type="button" className="btn-primary btn-stop" onClick={() => void handleStopRun()}>
+                        ■ Stop Phase 2
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        disabled={phase1Busy}
+                        title={phase1Busy ? "Phase 1 is running — stop it first" : undefined}
+                        onClick={() => void handleStartRun()}
+                      >
+                        Phase 2: Run Continuity Storyboard
+                      </button>
+                    )}
                     <button className="btn-secondary" onClick={() => void refreshAll()}>
                       Refresh All
                     </button>
-                    <button className="btn-danger" onClick={() => void handleResetRun()}>
+                    <button
+                      type="button"
+                      className="btn-danger"
+                      disabled={phase1Busy || phase2Busy}
+                      title={
+                        phase1Busy || phase2Busy
+                          ? "Stop the running phase first"
+                          : "Deletes the whole run (Phase 1 + Phase 2)"
+                      }
+                      onClick={handleResetRun}
+                    >
                       Reset Phase 2 Run
                     </button>
                     <span className="spacer" />
@@ -656,6 +735,20 @@ export default function App() {
           </section>
         )}
       </div>
+      <ConfirmModal
+        open={showResetModal}
+        title={`Reset run ${runId()}?`}
+        message={
+          <>
+            This deletes the <b>WHOLE run</b> — Phase 1 assets, storyboard frames and agent logs —
+            not just Phase 2. This cannot be undone.
+          </>
+        }
+        confirmLabel="Reset everything"
+        danger
+        onConfirm={() => void confirmResetRun()}
+        onCancel={() => setShowResetModal(false)}
+      />
     </>
   );
 }

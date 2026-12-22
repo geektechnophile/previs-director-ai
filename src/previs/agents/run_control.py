@@ -56,6 +56,12 @@ def check_all_gates(run_id: str) -> dict[str, Any]:
 
 def reset_run_artifacts(run_id: str) -> dict[str, Any]:
     """Safely wipe persisted run artefacts under the configured data root."""
+    try:
+        from previs.api.pause_state import clear_control_flags
+
+        clear_control_flags(run_id)
+    except Exception:
+        pass
 
     validate_safe_id(run_id, "run_id")
     base = get_runtime_paths().root.resolve()

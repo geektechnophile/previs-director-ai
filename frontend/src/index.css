@@ -1913,3 +1913,418 @@ th {
     font-size: 12px;
   }
 }
+
+/* ---- macOS motion system: springs, blur sheets, docked metrics -------- */
+
+:root {
+  --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-pop: cubic-bezier(0.34, 1.4, 0.4, 1);
+}
+
+@keyframes tab-in {
+  from { opacity: 0; transform: translateY(14px) scale(0.995); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes modal-pop {
+  from { opacity: 0; transform: translateY(10px) scale(0.88); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes lightbox-in {
+  from { opacity: 0; transform: scale(0.94); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes thumb-in {
+  from { opacity: 0; transform: scale(0.9); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes hud-undock {
+  from { opacity: 0.6; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+/* Tab panels crossfade-slide like a macOS tab switch. */
+.tab-body {
+  animation: tab-in 0.38s var(--ease-spring) both;
+}
+
+/* Segmented tabs: springy state changes + press feedback. */
+.stab {
+  transition: background 0.28s var(--ease-spring), color 0.28s var(--ease-spring),
+    box-shadow 0.28s var(--ease-spring), transform 0.12s var(--ease-out);
+}
+.stab:active {
+  transform: scale(0.96);
+}
+
+/* Header: metrics dock left of the LIVE badge. */
+.header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* Docked compact metrics (icons + digital readouts). */
+.sys-hud-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid #1e293b;
+  border-radius: 999px;
+  padding: 5px 14px 5px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  transition: border-color 0.25s var(--ease-out), background 0.25s var(--ease-out);
+}
+.sys-hud-inline:hover {
+  border-color: #334155;
+  background: rgba(15, 23, 42, 1);
+}
+.sys-hud-inline:active {
+  cursor: grabbing;
+}
+.sys-hud-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.sys-hud-metric b {
+  font-weight: 700;
+}
+.sys-hud-metric.cpu { color: #38bdf8; }
+.sys-hud-metric.gpu { color: #34d399; }
+.sys-hud-metric.hot { color: #f59e0b; }
+.sys-hud-metric.crit { color: #f87171; }
+.sys-hud-mini {
+  width: 104px;
+  height: 20px;
+  background: #020617;
+  border-radius: 4px;
+  border: 1px solid #1e293b;
+  display: block;
+}
+.sys-hud-mem {
+  font-size: 10px;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Floating (undocked) HUD additions. */
+.sys-hud {
+  animation: hud-undock 0.28s var(--ease-pop) both;
+}
+.sys-hud-label-ico {
+  display: inline-flex;
+}
+.sys-hud-label-ico.cpu { color: #38bdf8; }
+.sys-hud-label-ico.gpu { color: #34d399; }
+.sys-hud-label-ico.hot { color: #f59e0b; }
+.sys-hud-label-ico.crit { color: #f87171; }
+.sys-hud-cpu.hot { color: #f59e0b; }
+.sys-hud-cpu.crit { color: #f87171; }
+.sys-hud-gpu.hot { color: #f59e0b; }
+.sys-hud-gpu.crit { color: #f87171; }
+.sys-hud-dock {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  line-height: 1;
+  border-radius: 7px;
+  background: rgba(30, 41, 59, 0.9);
+  color: #94a3b8;
+  border: 1px solid #334155;
+  transition: color 0.2s var(--ease-out), background 0.2s var(--ease-out), transform 0.12s var(--ease-out);
+}
+.sys-hud-dock:hover {
+  color: #e2e8f0;
+  background: #1e293b;
+}
+.sys-hud-dock:active {
+  transform: scale(0.92);
+}
+
+/* Start/Stop morph + disabled initiate buttons. */
+.btn-stop {
+  background: linear-gradient(135deg, #dc2626, #991b1b);
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(220, 38, 38, 0.35);
+  animation: thumb-in 0.22s var(--ease-pop) both;
+}
+.btn-stop:hover {
+  background: linear-gradient(135deg, #b91c1c, #7f1d1d);
+}
+.btn-phase1:disabled,
+.btn-primary:disabled,
+.btn-approve:disabled,
+.btn-danger:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  filter: saturate(0.4);
+}
+.btn-phase1,
+.btn-primary {
+  transition: background 0.25s var(--ease-out), transform 0.12s var(--ease-out), opacity 0.2s var(--ease-out);
+}
+.btn-phase1:active:not(:disabled),
+.btn-primary:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.btn-danger-solid {
+  background: #dc2626;
+  color: #fff;
+}
+.btn-danger-solid:hover {
+  background: #b91c1c;
+}
+
+/* macOS confirmation sheet. */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(2, 6, 23, 0.55);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: backdrop-in 0.22s var(--ease-out) both;
+  padding: 20px;
+}
+.modal-card {
+  width: min(440px, 100%);
+  background: rgba(17, 24, 39, 0.92);
+  border: 1px solid #334155;
+  border-radius: 18px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
+  padding: 22px 22px 18px;
+  animation: modal-pop 0.32s var(--ease-pop) both;
+}
+.modal-title {
+  font-size: 16px;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+.modal-msg {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: #cbd5e1;
+  margin-bottom: 18px;
+}
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.modal-actions button {
+  transition: transform 0.12s var(--ease-out), background 0.2s var(--ease-out);
+}
+.modal-actions button:active {
+  transform: scale(0.96);
+}
+
+/* macOS Photos-style lightbox. */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 10001;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(2, 6, 23, 0.78);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  animation: backdrop-in 0.25s var(--ease-out) both;
+  padding: 28px 72px;
+}
+.lightbox-fig {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: 100%;
+  max-height: 100%;
+}
+.lightbox-img {
+  max-width: 100%;
+  max-height: calc(100vh - 140px);
+  border-radius: 14px;
+  border: 1px solid #334155;
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.7);
+  object-fit: contain;
+  animation: lightbox-in 0.34s var(--ease-pop) both;
+  background: #0f172a;
+}
+.lightbox-cap {
+  display: flex;
+  gap: 14px;
+  align-items: baseline;
+  font-size: 13px;
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.lightbox-count {
+  color: #64748b;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.lightbox-close,
+.lightbox-nav {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: rgba(30, 41, 59, 0.75);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #e2e8f0;
+  backdrop-filter: blur(6px);
+  transition: background 0.2s var(--ease-out), transform 0.12s var(--ease-out), opacity 0.2s var(--ease-out);
+}
+.lightbox-close:hover,
+.lightbox-nav:hover {
+  background: rgba(51, 65, 85, 0.9);
+}
+.lightbox-close:active,
+.lightbox-nav:active {
+  transform: scale(0.92);
+}
+.lightbox-close {
+  top: 18px;
+  right: 18px;
+  width: 38px;
+  height: 38px;
+  font-size: 15px;
+}
+.lightbox-nav {
+  top: 50%;
+  transform: translateY(-50%);
+  width: 46px;
+  height: 46px;
+  font-size: 26px;
+  line-height: 1;
+}
+.lightbox-nav:active {
+  transform: translateY(-50%) scale(0.92);
+}
+.lightbox-nav.prev { left: 18px; }
+.lightbox-nav.next { right: 18px; }
+
+/* Clickable gallery images. */
+img.zoomable {
+  cursor: zoom-in;
+  transition: filter 0.25s var(--ease-out), transform 0.25s var(--ease-spring);
+}
+img.zoomable:hover {
+  filter: brightness(1.07);
+}
+
+/* Hover preview becomes a cursor-following thumbnail (not fullscreen). */
+#imgHoverModal {
+  position: fixed;
+  inset: auto;
+  z-index: 9998;
+  display: none;
+  pointer-events: none;
+  padding: 0;
+}
+#imgHoverModal.visible {
+  display: block;
+  animation: thumb-in 0.18s var(--ease-pop) both;
+}
+#imgHoverModal img {
+  width: 280px;
+  max-height: 200px;
+  border-radius: 10px;
+  border: 1px solid #475569;
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.65);
+  background: #0f172a;
+  object-fit: cover;
+}
+
+/* Compact run-input options (item 6): denser grid, smaller fields. */
+.controls {
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.controls input,
+.controls select {
+  padding: 6px 9px;
+  font-size: 12.5px;
+  border-radius: 7px;
+  transition: border-color 0.2s var(--ease-out), box-shadow 0.2s var(--ease-out);
+}
+.controls input:focus,
+.controls select:focus {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.18);
+  outline: none;
+}
+.controls label {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+.panel-actions {
+  gap: 8px;
+}
+.panel-actions button {
+  transition: background 0.25s var(--ease-out), transform 0.12s var(--ease-out), opacity 0.2s var(--ease-out);
+}
+.panel-actions button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Pagination buttons: springy active pill. */
+.pager-btn {
+  transition: background 0.25s var(--ease-spring), color 0.25s var(--ease-spring),
+    transform 0.12s var(--ease-out), border-color 0.25s var(--ease-spring);
+}
+.pager-btn:active:not(:disabled) {
+  transform: scale(0.93);
+}
+
+/* Respect reduced-motion preferences. */
+@media (prefers-reduced-motion: reduce) {
+  .tab-body,
+  .modal-card,
+  .modal-backdrop,
+  .lightbox,
+  .lightbox-img,
+  #imgHoverModal.visible,
+  .sys-hud,
+  .btn-stop {
+    animation: none;
+  }
+  .stab,
+  .pager-btn,
+  .btn-phase1,
+  .btn-primary,
+  img.zoomable {
+    transition: none;
+  }
+}

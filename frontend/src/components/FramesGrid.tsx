@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { StepRecord, ToolOutput } from "../types";
 import { GalleryPager } from "./GalleryPager";
+import { Lightbox } from "./Lightbox";
 
 interface Props {
   history: StepRecord[];
@@ -13,11 +14,13 @@ function FrameCard({
   frame,
   onRegenShot,
   onApproveShot,
+  onOpen,
   enterDelayMs = 0,
 }: {
   frame: ToolOutput;
   onRegenShot: (shotId: string, note: string) => void;
   onApproveShot: (shotId: string) => void;
+  onOpen?: () => void;
   enterDelayMs?: number;
 }) {
   const [note, setNote] = useState("");
@@ -38,7 +41,14 @@ function FrameCard({
   return (
     <div className="frame-card card-enter" style={{ animationDelay: `${enterDelayMs}ms` }}>
       {frame.image_url ? (
-        <img src={`${frame.image_url}?rev=${frame.revision ?? 1}`} alt={frame.frame_id} loading="lazy" />
+        <img
+          src={`${frame.image_url}?rev=${frame.revision ?? 1}`}
+          alt={frame.frame_id}
+          loading="lazy"
+          className="zoomable"
+          title="Click to enlarge"
+          onClick={onOpen}
+        />
       ) : null}
       <div className="frame-meta">
         <b>
@@ -97,6 +107,7 @@ function FrameCard({
  * but its frame cards never rendered the buttons).
  */
 export function FramesGrid({ history, onRegenShot, onApproveShot }: Props) {
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(8);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -134,6 +145,7 @@ export function FramesGrid({ history, onRegenShot, onApproveShot }: Props) {
                 frame={f}
                 onRegenShot={onRegenShot}
                 onApproveShot={onApproveShot}
+                onOpen={() => setLightboxIndex((page - 1) * pageSize + i)}
                 enterDelayMs={i * 70}
               />
             ))}
@@ -156,6 +168,19 @@ export function FramesGrid({ history, onRegenShot, onApproveShot }: Props) {
           <div className="muted-note">No Phase 2 frames generated yet.</div>
         </div>
       )}
+      {lightboxIndex != null && frames.length ? (
+        <Lightbox
+          images={frames.map((f) => ({
+            src: `${f.image_url}?rev=${f.revision ?? 1}`,
+            caption: `${f.scene_id} / ${f.shot_id} / ${f.frame_id} · rev ${f.revision ?? 1} · Critic ${
+              f.critic?.passed ? "PASS" : "FLAGGED"
+            } (${f.critic?.score ?? "—"})`,
+          }))}
+          index={Math.min(lightboxIndex, frames.length - 1)}
+          onClose={() => setLightboxIndex(null)}
+          onIndex={setLightboxIndex}
+        />
+      ) : null}
     </div>
   );
 }

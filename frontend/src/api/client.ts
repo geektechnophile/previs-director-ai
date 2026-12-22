@@ -72,8 +72,11 @@ export interface ExtractRequest {
 export const getAssets = (runId: string) =>
   apiFetch<AssetBible>(`${runBase(runId)}/assets`);
 
-export const extractAndGenerate = (runId: string, body: ExtractRequest) =>
-  apiFetch<AssetBible>(`${runBase(runId)}/assets/extract-and-generate`, jsonPost(body));
+export const extractAndGenerate = (runId: string, body: ExtractRequest, signal?: AbortSignal) =>
+  apiFetch<AssetBible>(`${runBase(runId)}/assets/extract-and-generate`, {
+    ...jsonPost(body),
+    signal,
+  });
 
 export const approveAsset = (runId: string, assetId: string) =>
   apiFetch<unknown>(`${runBase(runId)}/assets/${encodeURIComponent(assetId)}/approve`, {
@@ -113,6 +116,11 @@ export interface RunAgentBody {
 
 export const runAgent = (runId: string, body: RunAgentBody) =>
   apiFetch<RunResult>(`${runBase(runId)}/agent/run`, jsonPost(body));
+
+/** Cooperative stop: asks the controller loop to finish as "cancelled"
+ *  after its current step. */
+export const cancelAgent = (runId: string) =>
+  apiFetch<unknown>(`${runBase(runId)}/agent/cancel`, { method: "POST" });
 
 export const resetAgent = (runId: string) =>
   apiFetch<unknown>(`${runBase(runId)}/agent/reset`, { method: "DELETE" });

@@ -29,7 +29,11 @@ from previs.agents.workers import (
     VisualCriticWorker,
     evaluate_frame_critique,
 )
-from previs.api.pause_state import wait_if_paused_async
+from previs.api.pause_state import (
+    clear_control_flags,
+    is_cancel_requested,
+    wait_if_paused_async,
+)
 from previs.config.settings import settings
 from previs.flow_adapters.registry import resolve_persistence_adapter
 from previs.messaging.bus import get_event_bus
@@ -942,6 +946,9 @@ class AgentController:
         state = await self.load_or_init_state(goal=goal)
         self._apply_initial_render_defaults(initial_args)
         state.status = "running"
+        # Fresh invocation: drop any stale pause/cancel flags left behind by
+        # a previous run so they cannot freeze/kill this one.
+        clear_control_flags(self.run_id)
         steps_this_call = 0
 
         await self.bus.publish(
@@ -964,6 +971,10 @@ class AgentController:
             if state.spent_budget_usd >= state.max_budget_usd:
                 state.status = "budget_exhausted"
                 break
+            if is_cancel_requested(self.run_id):
+                state.status = "cancelled"
+                state.last_error = "cancelled_by_user"
+                break
 
             await wait_if_paused_async(self.run_id)
             step_t0 = time.monotonic()
@@ -976,6 +987,10 @@ class AgentController:
                     state.status = {"finish": "completed", "escalate": "escalated", "abort": "failed"}[decision.status]
                 break
             if state.status in {"escalated", "budget_exhausted", "failed"}:
+                break
+            if is_cancel_requested(self.run_id):
+                state.status = "cancelled"
+                state.last_error = "cancelled_by_user"
                 break
             if state.no_progress_streak >= 3:
                 state.status = "escalated"

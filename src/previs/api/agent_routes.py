@@ -117,6 +117,17 @@ async def run_agent_loop(run_id: str, req: AgentStartRequest) -> AgentStepResult
     return result
 
 
+@router.post("/cancel")
+async def cancel_agent_run(run_id: str) -> dict[str, Any]:
+    """Cooperative stop: the controller loop checks this flag between steps
+    and finishes as status 'cancelled' (a long in-flight render still
+    completes its current step)."""
+    from previs.api.pause_state import request_cancel
+
+    request_cancel(run_id)
+    return {"run_id": run_id, "cancel_requested": True, "status": "cancelling"}
+
+
 @router.post("/step", response_model=AgentStepResult)
 async def step_agent_once(run_id: str, req: AgentStartRequest) -> AgentStepResult:
     """Execute exactly one planner decision and persist it."""
