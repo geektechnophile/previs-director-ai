@@ -23,10 +23,14 @@ services:
       VLM_MODEL: ${VLM_MODEL:-moondream}
       EVIDENCE_SEARCH_PROVIDER: ${EVIDENCE_SEARCH_PROVIDER:-searxng}
       EVIDENCE_SEARXNG_URL: ${EVIDENCE_SEARXNG_URL:-http://searxng:8080}
+      # Outbox relay broker (bundled Redpanda, Kafka-compatible).
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-redpanda:9092}
     depends_on:
       ollama:
         condition: service_healthy
       searxng:
+        condition: service_started
+      redpanda:
         condition: service_started
     ports:
       - "${PREVIS_PORT:-8000}:8000"
@@ -87,6 +91,20 @@ services:
       start_period: 15s
     restart: unless-stopped
 
+  # Kafka-compatible broker for the durable-outbox relay (single-node,
+    # bundled in the shipped stack; SQLite outbox remains canonical).
+  redpanda:
+    image: docker.redpanda.com/redpanda/redpanda:latest
+    container_name: previs-redpanda
+    command: >
+      redpanda start --overprovisioned --smp 1 --memory 512M --reserve-memory 0
+      --node-id 0 --kafka-addr internal://0.0.0.0:9092
+      --advertise-kafka-addr internal://redpanda:9092
+    volumes:
+      - redpanda_data:/var/lib/redpanda/data
+    restart: unless-stopped
+
 volumes:
   previs_data:
   ollama_data:
+  redpanda_data:

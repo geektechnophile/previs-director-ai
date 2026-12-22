@@ -16,6 +16,7 @@ dependencies = [
     "pydantic-settings>=2.3.0",
     "pillow>=10.3.0",
     "cadquery>=2.4.0",
+    "kafka-python>=2.0.2",
 ]
 
 [project.optional-dependencies]

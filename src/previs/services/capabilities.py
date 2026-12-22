@@ -136,6 +136,9 @@ def build_capability_report(probe_live: bool = False) -> dict[str, Any]:
     _search_provider = (getattr(_settings, "evidence_search_provider", "") or "").strip().lower()
     _searxng_url = os.getenv("EVIDENCE_SEARXNG_URL") or getattr(_settings, "evidence_searxng_url", "")
     evidence_bundled = _search_provider == "searxng" and bool(_searxng_url)
+    kafka_configured = bool(
+        os.getenv("KAFKA_BOOTSTRAP_SERVERS") or getattr(_settings, "kafka_bootstrap_servers", "")
+    )
 
     capabilities: list[Capability] = [
         Capability(
@@ -312,12 +315,17 @@ def build_capability_report(probe_live: bool = False) -> dict[str, Any]:
         Capability(
             "kafka_event_streaming",
             "Kafka event streaming via outbox relay",
-            "adapter_required",
+            "implemented" if (kafka_configured and _can_import("kafka")) else "adapter_required",
             "kafka_outbox_relay",
             (
-                "SQLite outbox is canonical; relay requires KAFKA_BOOTSTRAP_SERVERS + kafka-python (or injected producer)",
+                (
+                    "Outbox relay publishes to the configured broker (bundled Redpanda in docker-compose); "
+                    "SQLite outbox remains the canonical source of truth"
+                    if (kafka_configured and _can_import("kafka"))
+                    else "SQLite outbox is canonical; relay requires KAFKA_BOOTSTRAP_SERVERS + kafka-python (bundled Redpanda in docker-compose, or set KAFKA_BOOTSTRAP_SERVERS to your broker)"
+                ),
             ),
-            ("tests/test_full_claim_adapters.py",),
+            ("tests/test_full_claim_adapters.py", "tests/test_phase_d_capabilities.py"),
         ),
     ]
     report: dict[str, Any] = {
