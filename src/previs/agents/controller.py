@@ -47,6 +47,86 @@ __all__ = [
 ]
 
 
+def select_frame_reference(
+    *,
+    frames: list[dict[str, Any]],
+    planned_shots: list[dict[str, Any]],
+    shot_id: str,
+    frame_id: str,
+    route_info: dict[str, Any],
+    asset_domains: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Choose the img2img init image that maximizes cross-frame continuity.
+
+    Priority:
+    1. The previous shot's frame in the same scene (visual chaining) at
+       moderate denoise — composition, architecture, characters and
+       lighting carry over; only the action changes.
+    2. A single matched master sheet, preferring the environment/location
+       asset (a place reference anchors scene composition better than a
+       character-sheet collage).
+    3. The router's composite strip (legacy behaviour) when several
+       assets matched and none is environmental.
+    """
+    asset_domains = asset_domains or {}
+    planned = [str(s.get("shot_id") or "") for s in (planned_shots or [])]
+    prev_shot_id: str | None = None
+    if shot_id in planned:
+        idx = planned.index(shot_id)
+        if idx > 0:
+            prev_shot_id = planned[idx - 1] or None
+
+    previous_frame_id: str | None = None
+    if prev_shot_id:
+        for frm in frames or []:
+            if str(frm.get("shot_id") or "") != prev_shot_id:
+                continue
+            if str(frm.get("frame_id") or "") == frame_id:
+                continue
+            art = str(frm.get("artifact_path") or "")
+            if art and Path(art).is_file():
+                previous_frame_id = str(frm.get("frame_id") or "")
+                return {
+                    "reference_image_path": art,
+                    "reference_source": "previous_frame",
+                    "previous_frame_id": previous_frame_id,
+                    "denoise": 0.5,
+                }
+
+    matched_paths = [str(p) for p in (route_info.get("matched_paths") or [])]
+    matched_ids = [str(a) for a in (route_info.get("matched_asset_ids") or [])]
+    if matched_paths:
+        chosen: str | None = None
+        for aid, path in zip(matched_ids, matched_paths):
+            if asset_domains.get(aid) == "environmental":
+                chosen = path
+                break
+        if chosen is None and len(matched_paths) == 1:
+            chosen = matched_paths[0]
+        if chosen is not None:
+            return {
+                "reference_image_path": chosen,
+                "reference_source": "master_sheet",
+                "previous_frame_id": previous_frame_id,
+                "denoise": 0.6,
+            }
+        strip = route_info.get("reference_image_path")
+        if strip:
+            return {
+                "reference_image_path": str(strip),
+                "reference_source": "master_strip",
+                "previous_frame_id": previous_frame_id,
+                "denoise": 0.65,
+            }
+
+    return {
+        "reference_image_path": route_info.get("reference_image_path"),
+        "reference_source": "master" if route_info.get("reference_image_path") else None,
+        "previous_frame_id": previous_frame_id,
+        "denoise": 0.65,
+    }
+
+
 def _fingerprint_state(state: AgentRunState) -> str:
     payload = {
         "scenes": state.scenes_count,
@@ -250,7 +330,11 @@ class DynamicToolExecutor:
             style_key = str(arguments.get("image_style") or "storyboard").lower()
             import re as _re
 
-            from previs.agents.asset_bible import build_continuity_injection
+            from previs.agents.asset_bible import (
+                build_continuity_injection,
+                build_descriptive_continuity_lock,
+                load_bible,
+            )
             from previs.agents.image_styles import (
                 DEFAULT_IMAGE_STYLE,
                 LEGACY_ALIASES,
@@ -271,6 +355,43 @@ class DynamicToolExecutor:
                         base_p = f"{base_p} Assets: {', '.join(_shot['referenced_asset_ids'])}."
                     _shot_speakers = [str(x) for x in (_shot.get("speakers") or [])]
                     break
+            # Descriptive continuity lock: appearance/environment text the
+            # model can actually follow (bare asset IDs carry no visual
+            # information, which is why consecutive frames used to
+            # re-invent characters and architecture).
+            try:
+                _lock_ids = list((_matched_shot or {}).get("referenced_asset_ids") or [])
+                _bible_for_lock = load_bible(self.run_id)
+                if _bible_for_lock:
+                    _name_to_id: dict[str, str] = {}
+                    for _a in _bible_for_lock.assets:
+                        _name_to_id[_a.identity.canonical_name.lower()] = _a.identity.asset_id
+                        for _al in _a.identity.aliases:
+                            _name_to_id.setdefault(_al.lower(), _a.identity.asset_id)
+                    for _spk in _shot_speakers:
+                        _aid = _name_to_id.get(_spk.lower())
+                        if _aid and _aid not in _lock_ids:
+                            _lock_ids.append(_aid)
+                _lock = build_descriptive_continuity_lock(
+                    self.run_id,
+                    _lock_ids,
+                    heading=str(_doc_for_refs.get("heading") or ""),
+                    bible=_bible_for_lock,
+                )
+                if _lock:
+                    base_p = f"{base_p} {_lock}"
+            except Exception:
+                pass
+            # Previous-moment context: the immediately preceding shot's
+            # action in this scene, so poses/positions continue naturally.
+            _planned_for_ctx = _doc_for_refs.get("planned_shots") or []
+            _planned_ids = [str(x.get("shot_id") or "") for x in _planned_for_ctx]
+            if shot_id in _planned_ids and _planned_ids.index(shot_id) > 0:
+                _prev_action = " ".join(
+                    str(_planned_for_ctx[_planned_ids.index(shot_id) - 1].get("action_text") or "").split()
+                )[:220]
+                if _prev_action:
+                    base_p = f"{base_p} Previous moment in the same scene immediately before this frame: {_prev_action}."
             # Continuity context: tracked state for this shot's entities.
             try:
                 from previs.agents.continuity import continuity_context_for_entities
@@ -306,8 +427,34 @@ class DynamicToolExecutor:
             from previs.agents.camera_angle_router import route_master_references
 
             route_info = route_master_references(run_id=self.run_id, prompt_text=full_prompt, shot_id=shot_id)
-            ref_png_path = route_info.get("reference_image_path")
-            if route_info.get("reconstruction_note"):
+            _asset_domains: dict[str, str] = {}
+            try:
+                _bible_for_refs = load_bible(self.run_id)
+                if _bible_for_refs:
+                    _asset_domains = {
+                        a.identity.asset_id: a.identity.domain for a in _bible_for_refs.assets
+                    }
+            except Exception:
+                _asset_domains = {}
+            _ref_sel = select_frame_reference(
+                frames=frames,
+                planned_shots=_doc_for_refs.get("planned_shots") or [],
+                shot_id=shot_id,
+                frame_id=frame_id,
+                route_info=route_info,
+                asset_domains=_asset_domains,
+            )
+            ref_png_path = _ref_sel["reference_image_path"]
+            reference_source = _ref_sel["reference_source"]
+            previous_frame_id = _ref_sel["previous_frame_id"]
+            frame_denoise = float(_ref_sel["denoise"])
+            if previous_frame_id:
+                full_prompt = (
+                    f"{full_prompt} Continue the same scene from the previous frame: "
+                    "identical characters, costumes, architecture and lighting; "
+                    "change only the action described."
+                )
+            elif route_info.get("reconstruction_note"):
                 full_prompt = f"{full_prompt} {route_info['reconstruction_note']}"
 
             render_meta = await asyncio.to_thread(
@@ -321,7 +468,7 @@ class DynamicToolExecutor:
                 image_style=resolved_style,
                 negative_prompt=neg_prompt,
                 reference_image_path=ref_png_path,
-                denoise=0.65,
+                denoise=frame_denoise,
                 adapter_override=arguments.get("image_backend") or self.image_backend,
                 model_name=arguments.get("model_name") or self.model_name,
             )
@@ -330,6 +477,31 @@ class DynamicToolExecutor:
             critic_result = await evaluate_frame_critique(out_path, full_prompt)
             passed = bool(critic_result.get("passed"))
             defect = "" if passed else str(critic_result.get("defect_reason") or "visual_critic_failed")
+            # Canvas continuity guard: a chained frame must keep the exact
+            # canvas of the frame it continues (size drift breaks animatics
+            # and signals that the chain did not take effect).
+            if passed and previous_frame_id:
+                try:
+                    from PIL import Image as _PILImage
+
+                    _prev_art = next(
+                        (
+                            str(f.get("artifact_path") or "")
+                            for f in frames
+                            if str(f.get("frame_id") or "") == previous_frame_id
+                        ),
+                        "",
+                    )
+                    if _prev_art and Path(_prev_art).is_file() and out_path.is_file():
+                        with _PILImage.open(_prev_art) as _im_prev, _PILImage.open(out_path) as _im_cur:
+                            if _im_cur.size != _im_prev.size:
+                                passed = False
+                                defect = (
+                                    f"continuity_frame_size_mismatch:"
+                                    f"{_im_cur.size[0]}x{_im_cur.size[1]}!=previous:{_im_prev.size[0]}x{_im_prev.size[1]}"
+                                )
+                except Exception:
+                    pass
             image_url = f"/runs/{self.run_id}/agent/artifacts/frames/{out_path.name}"
 
             _camera_plan: dict[str, Any] = {}
@@ -362,6 +534,9 @@ class DynamicToolExecutor:
                 "camera_route": {
                     "reference_image_path": ref_png_path,
                     "reconstruction_note": route_info.get("reconstruction_note"),
+                    "reference_source": reference_source,
+                    "previous_frame_id": previous_frame_id,
+                    "denoise": frame_denoise,
                 },
             }
             updated = False

@@ -82,6 +82,14 @@ export interface CameraPlan {
   [key: string]: unknown;
 }
 
+export interface CameraRoute {
+  reference_source?: string;
+  previous_frame_id?: string | null;
+  denoise?: number;
+  reference_image_path?: string | null;
+  reconstruction_note?: string | null;
+}
+
 export interface ToolOutput {
   frame_id?: string;
   scene_id?: string;
@@ -92,6 +100,7 @@ export interface ToolOutput {
   generated?: boolean;
   critic?: CriticResult;
   camera?: CameraPlan;
+  camera_route?: CameraRoute;
   render_meta?: Record<string, unknown>;
   latency_ms?: number;
   [key: string]: unknown;

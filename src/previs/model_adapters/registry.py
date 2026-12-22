@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -59,6 +60,19 @@ def _split_style_and_prompt(raw_prompt: str) -> tuple[str, str]:
     return clean_prompt, neg
 
 
+def comfyui_seed_for(scene_id: str, revision: int = 1) -> int:
+    """Scene-stable ComfyUI seed.
+
+    Every frame of a scene at the same revision shares one seed, so the
+    latent noise field — and with it composition, architecture placement
+    and character layout — starts from the same place instead of being
+    re-rolled per frame (the old per-frame hash guaranteed unrelated
+    frames). Regenerations step by 1000 to explore nearby variants.
+    """
+    base = 42000 + (int(hashlib.sha256((scene_id or "SC_001").encode("utf-8")).hexdigest()[:8], 16) % 10000)
+    return base + max(0, int(revision or 1) - 1) * 1000
+
+
 class ComfyUIHttpAdapter:
     def __init__(self, base_url: str | None = None, model_id: str | None = None) -> None:
         self.adapter_name = "comfyui_http"
@@ -104,7 +118,7 @@ class ComfyUIHttpAdapter:
         req_model = (model_name or "").lower()
         use_flux = "flux" in req_model
         use_sdxl = "sdxl" in req_model or "sd_xl" in req_model or (not req_model and self.model_id.lower().startswith("sd_xl"))
-        seed = 42000 + (int(__import__("hashlib").sha256(f"{scene_id}:{frame_id}".encode()).hexdigest()[:8], 16) % 10000) + revision
+        seed = comfyui_seed_for(scene_id, revision)
         reference_uploaded_name: str | None = None
         workflow: dict[str, Any]
         if use_flux:
@@ -196,7 +210,22 @@ class ComfyUIHttpAdapter:
             if reference_uploaded_name:
                 vae_source = ["4", 2] if use_sdxl and not use_flux else ["11", 0]
                 workflow["12"] = {"class_type": "LoadImage", "inputs": {"image": reference_uploaded_name}}
-                workflow["13"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["12", 0], "vae": vae_source}}
+                # Lock the canvas to the workflow's latent size: without
+                # this the output inherits the reference sheet's dimensions,
+                # so frames drift in aspect/size (letterboxing, mismatched
+                # animatic frames) whenever the reference changes.
+                _canvas = workflow["5"]["inputs"]
+                workflow["14"] = {
+                    "class_type": "ImageScale",
+                    "inputs": {
+                        "image": ["12", 0],
+                        "upscale_method": "lanczos",
+                        "width": int(_canvas.get("width", 896)),
+                        "height": int(_canvas.get("height", 512)),
+                        "crop": "center",
+                    },
+                }
+                workflow["13"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["14", 0], "vae": vae_source}}
                 workflow["3"]["inputs"]["latent_image"] = ["13", 0]
                 workflow["3"]["inputs"]["denoise"] = float(denoise if denoise is not None else 0.65)
 
@@ -224,6 +253,7 @@ class ComfyUIHttpAdapter:
                     checksum = atomic_write_bytes(out_path, raw)
                     return {
                         "adapter": self.adapter_name,
+                        "seed": seed,
                         "model_id": (self.flux_model if use_flux else self.model_id),
                         "live_backend": True,
                         "is_placeholder": False,

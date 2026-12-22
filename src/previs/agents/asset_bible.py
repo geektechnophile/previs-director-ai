@@ -240,13 +240,86 @@ def render_master_sheet(run_id: str, asset: UniversalAsset, image_style: str, mo
     return asset
 
 
+def _asset_prompt_descriptor(asset: UniversalAsset) -> str:
+    """Short, prompt-ready description of one asset (appearance/context)."""
+    ident = asset.identity
+    parts: list[str] = []
+    desc = " ".join((ident.description or "").split())[:160]
+    if desc:
+        parts.append(desc)
+    cat = ident.subcategory or ident.category
+    if cat and cat != "generic":
+        parts.append(cat)
+    mats = [
+        m.physical_material
+        for m in (getattr(asset, "materials", None) or [])[:3]
+        if getattr(m, "physical_material", "")
+    ]
+    if mats:
+        parts.append("materials: " + ", ".join(mats))
+    return "; ".join(parts)
+
+
+def describe_asset_for_prompt(asset: UniversalAsset) -> str:
+    desc = _asset_prompt_descriptor(asset)
+    name = asset.identity.canonical_name
+    return f"{name} ({desc})" if desc else name
+
+
+def build_descriptive_continuity_lock(
+    run_id: str,
+    asset_ids: list[str],
+    heading: str = "",
+    bible: AssetBible | None = None,
+) -> str:
+    """Descriptive (not ID-based) continuity lock for diffusion prompts.
+
+    Appending bare asset IDs (``char:ALADDIN``) gives the image model no
+    appearance information, so every frame re-invents the characters and
+    the location. This renders the same approved assets as text the model
+    can follow — an environment lock (identical place in every frame of
+    the scene) plus per-character/prop appearance locks — repeated
+    verbatim for each frame so the descriptions cannot drift.
+    """
+    bible = bible or load_bible(run_id)
+    if not bible:
+        return ""
+    by_id = {a.identity.asset_id: a for a in bible.assets}
+    env_parts: list[str] = []
+    char_parts: list[str] = []
+    for aid in asset_ids or []:
+        asset = by_id.get(aid)
+        if asset is None:
+            continue
+        piece = describe_asset_for_prompt(asset)
+        if asset.identity.domain == "environmental":
+            env_parts.append(piece)
+        else:
+            char_parts.append(piece)
+    out: list[str] = []
+    head = " ".join((heading or "").split())
+    if env_parts or head:
+        env_text = "; ".join(env_parts[:2])
+        env_line = (
+            f"Environment lock (identical location in every frame of this scene): {head}"
+            f"{' — ' + env_text if env_text else ''}."
+        )
+        out.append(env_line)
+    if char_parts:
+        out.append(
+            "Character/prop continuity lock (identical appearance, costume and props "
+            "in every frame): " + "; ".join(char_parts[:4]) + "."
+        )
+    return " ".join(out)[:1200]
+
+
 def build_continuity_injection(run_id: str, shot_prompt: str) -> str:
     bible = load_bible(run_id)
     if not bible:
         return shot_prompt
     sl = shot_prompt.lower()
     matched = [
-        f"{a.identity.canonical_name} [rev {a.revision}]"
+        f"{describe_asset_for_prompt(a)} [rev {a.revision}]"
         for a in bible.assets
         if a.status == "approved"
         and (a.identity.canonical_name.lower() in sl or any(al in sl for al in a.identity.aliases))

@@ -147,6 +147,11 @@ def route_master_references(
         "desired_angle": desired_angle,
         "visible_asset_ids": asset_ids,
         "matched_angles": matched_angles,
+        # Ordered per-asset matches so callers can pick a single init image
+        # (previous-frame chaining / location sheet) instead of feeding the
+        # composite strip — a collage init destroys scene composition.
+        "matched_asset_ids": list(matched_angles.keys()),
+        "matched_paths": [str(p) for p in matched_paths],
         "reference_image_path": ref_path,
         "reconstruction_note": " ".join(reconstruction_notes),
     }

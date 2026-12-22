@@ -23,6 +23,17 @@ function FrameCard({
   const shotId = frame.shot_id || "";
   const critic = frame.critic;
   const cam = frame.camera;
+  const route = frame.camera_route;
+  const continuityLabel =
+    route?.reference_source === "previous_frame"
+      ? `chained from previous frame${route.previous_frame_id ? ` (${route.previous_frame_id})` : ""}`
+      : route?.reference_source === "master_sheet"
+        ? "master-sheet reference"
+        : route?.reference_source === "master_strip"
+          ? "master-strip reference"
+          : route?.reference_source
+            ? "master reference"
+            : null;
   return (
     <div className="frame-card card-enter" style={{ animationDelay: `${enterDelayMs}ms` }}>
       {frame.image_url ? (
@@ -46,6 +57,13 @@ function FrameCard({
           </>
         ) : null}
         Critic: {critic?.passed ? "PASS" : "FLAGGED"} ({critic?.score ?? "—"})
+        {continuityLabel ? (
+          <>
+            <br />
+            🔗 Continuity: {continuityLabel}
+            {route?.denoise != null ? ` · denoise ${route.denoise}` : ""}
+          </>
+        ) : null}
         {critic?.defect_reason ? (
           <>
             <br />

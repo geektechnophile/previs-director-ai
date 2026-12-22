@@ -75,8 +75,23 @@ LEGACY_ALIASES: dict[str, str] = {
 }
 
 
+# Cross-frame continuity negatives, appended to every style preset. The
+# letterbox/border terms stop the model framing the picture inside the
+# canvas; the character/architecture terms push back on the most common
+# continuity breaks between consecutive storyboard frames.
+CONTINUITY_NEGATIVE = (
+    "letterbox bars, black bars, white border, frame border, "
+    "extra characters not in the scene, duplicate characters, "
+    "missing main characters, character face morphing, costume change, "
+    "inconsistent architecture, unrelated background, scene change"
+)
+
+
 def apply_image_style(prompt: str, style_key: str | None = None) -> tuple[str, str]:
     """Returns (styled_positive_prompt, negative_prompt) for the requested mode."""
     resolved = LEGACY_ALIASES.get(style_key or "", style_key or DEFAULT_IMAGE_STYLE)
     preset = IMAGE_STYLE_PRESETS.get(resolved, IMAGE_STYLE_PRESETS[DEFAULT_IMAGE_STYLE])
-    return f"{preset['positive']}, {prompt}", preset["negative"]
+    negative = preset["negative"]
+    if "letterbox bars" not in negative:
+        negative = f"{negative}, {CONTINUITY_NEGATIVE}"
+    return f"{preset['positive']}, {prompt}", negative

@@ -199,6 +199,15 @@ _FRAMING_BY_CUE: tuple[tuple[str, str, float, float], ...] = (
     ("medium shot", "medium", 50.0, 0.0),
     ("insert shot", "insert", 85.0, 15.0),
     ("pov", "pov", 28.0, 0.0),
+    # Action-aware defaults (checked last, so explicit framing cues win):
+    # physical action needs a wider frame than the medium-shot default,
+    # and rooftops are naturally covered from a raised angle.
+    ("leap", "wide", 35.0, 10.0),
+    ("jump", "wide", 35.0, 10.0),
+    ("sprint", "wide", 35.0, 5.0),
+    ("running", "wide", 35.0, 5.0),
+    ("chase", "wide", 35.0, 5.0),
+    ("flee", "wide", 35.0, 5.0),
 )
 
 _MOVEMENT_BY_CUE: tuple[tuple[str, str], ...] = (

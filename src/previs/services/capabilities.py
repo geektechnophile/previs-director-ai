@@ -168,7 +168,10 @@ def build_capability_report(probe_live: bool = False) -> dict[str, Any]:
             "ComfyUI image generation",
             "adapter_required" if not comfyui_configured else "partial",
             "comfyui_http",
-            ("Requires a reachable ComfyUI service and compatible workflows/models",),
+            (
+                "Requires a reachable ComfyUI service and compatible workflows/models",
+                "Cross-frame continuity uses previous-frame img2img chaining, scene-stable seeds and descriptive appearance locks; identity is not embedding-locked (no IP-Adapter in the default workflow)",
+            ),
             ("tests/test_api_contracts.py",),
         ),
         Capability(
