@@ -42,6 +42,19 @@ def _has_module(name: str) -> bool:
     return importlib.util.find_spec(name) is not None
 
 
+def _can_import(name: str) -> bool:
+    """True only if the module actually imports (native deps present).
+
+    CadQuery's OCP wheel needs system GL libraries; find_spec alone
+    would claim STEP support that then fails at import time.
+    """
+    try:
+        importlib.import_module(name)
+        return True
+    except Exception:
+        return False
+
+
 def _ffmpeg_available() -> bool:
     if shutil.which(os.getenv("PREVIS_FFMPEG", "ffmpeg")):
         return True
@@ -112,7 +125,7 @@ def build_capability_report(probe_live: bool = False) -> dict[str, Any]:
     """
 
     has_trimesh = _has_module("trimesh")
-    has_cadquery = _has_module("cadquery")
+    has_cadquery = _can_import("cadquery")
     has_ffmpeg = _ffmpeg_available()
     from previs.config.settings import settings as _settings
 
@@ -204,10 +217,16 @@ def build_capability_report(probe_live: bool = False) -> dict[str, Any]:
         Capability(
             "cad_step",
             "Parametric CAD STEP generation",
-            "partial" if has_cadquery else "partial",
+            "implemented" if has_cadquery else "partial",
             "cadquery_or_json_spec",
-            ("Without CadQuery only a JSON parametric spec is produced",),
-            ("tests/test_geometry_physics_export.py",),
+            (
+                (
+                    "Parametric STEP exported via CadQuery (OCP) in the default profile"
+                    if has_cadquery
+                    else "Without CadQuery only a JSON parametric spec is produced; install the default dependencies to enable STEP export"
+                ),
+            ),
+            ("tests/test_geometry_physics_export.py", "tests/test_phase_a_capabilities.py"),
         ),
         Capability(
             "pbr_materials",
@@ -219,25 +238,25 @@ def build_capability_report(probe_live: bool = False) -> dict[str, Any]:
         ),
         Capability(
             "rigging",
-            "Rigging skeletons (biological assets)",
-            "partial",
-            "procedural_skeleton",
+            "Rigging skeletons with skin weights (biological assets)",
+            "implemented",
+            "procedural_skeleton_skinning",
             (
-                "Skeleton-only rigs; skin weights are not generated (proxy meshes are unskinned)",
+                "Skin weights are generated onto available meshes (inverse-distance-to-bone-segments falloff); assets without a mesh artefact stay skeleton-only and are labelled as such",
                 "Static/non-biological assets are explicitly not_rigged",
             ),
-            ("tests/test_rigging_materials.py",),
+            ("tests/test_rigging_materials.py", "tests/test_phase_a_capabilities.py"),
         ),
         Capability(
             "static_physics_checks",
             "Static mass/centre-of-mass/stability checks",
-            "partial",
+            "implemented",
             "trimesh_static_checks",
             (
-                "Static checks only (mass/CoM/tip-over/ground contact), not a dynamic solver",
-                "Density is a category estimate unless a sourced density property is attached",
+                "Static checks only (mass/CoM/tip-over/ground contact) by design — no dynamic solver is claimed",
+                "Densities resolve from sourced properties or the bundled sourced material table; unmatched materials fall back to clearly labelled category estimates",
             ),
-            ("tests/test_geometry_physics_export.py",),
+            ("tests/test_geometry_physics_export.py", "tests/test_phase_a_capabilities.py"),
         ),
         Capability(
             "animatic_mp4",

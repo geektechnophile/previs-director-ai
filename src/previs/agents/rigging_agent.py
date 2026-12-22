@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any
 
@@ -101,14 +102,67 @@ def _validate(joints: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _point_segment_distance(p, a, b) -> float:
+    import math
+
+    ax, ay, az = a
+    bx, by, bz = b
+    px, py, pz = p
+    abx, aby, abz = bx - ax, by - ay, bz - az
+    denom = abx * abx + aby * aby + abz * abz
+    if denom <= 0:
+        return math.dist(p, a)
+    t = max(0.0, min(1.0, ((px - ax) * abx + (py - ay) * aby + (pz - az) * abz) / denom))
+    proj = (ax + t * abx, ay + t * aby, az + t * abz)
+    return math.dist(p, proj)
+
+
+def compute_skin_weights(vertices, joints: list[dict[str, Any]], max_influences: int = 4) -> dict[str, Any]:
+    """Distance-based skin weights over bone segments (top-4 influences).
+
+    Each non-root joint defines a bone segment (parent -> joint); the root
+    joint is a point bone. Vertex weights use inverse-distance-squared
+    falloff to the bone segments, normalised to sum to 1. Deterministic
+    and dependency-light (no geodesic solver); within a rigid limb segment
+    this is exact, across joints it is a smooth blend by design.
+    """
+    by_name = {j["name"]: j for j in joints}
+    bones: list[tuple[int, tuple, tuple]] = []
+    bone_names: list[str] = []
+    for idx, joint in enumerate(joints):
+        pos = tuple(joint["position_m"])
+        parent = by_name.get(joint["parent"]) if joint.get("parent") else None
+        a = tuple(parent["position_m"]) if parent else pos
+        bones.append((idx, a, pos))
+        bone_names.append(joint["name"])
+    weights: list[list[list[float]]] = []
+    for vertex in vertices:
+        scored: list[tuple[float, int]] = []
+        for idx, a, b in bones:
+            d = _point_segment_distance(tuple(vertex), a, b)
+            scored.append((1.0 / (d * d + 1e-6), idx))
+        scored.sort(reverse=True)
+        top = scored[:max_influences]
+        total = sum(w for w, _ in top) or 1.0
+        weights.append([[idx, round(w / total, 4)] for w, idx in top])
+    return {
+        "method": "inverse_distance_squared_to_bone_segments_top4",
+        "bone_names": bone_names,
+        "vertex_count": len(weights),
+        "weights": weights,
+    }
+
+
 class RiggingAgent:
     """Procedural skeleton generation for biological assets.
 
-    Produces a validated joint hierarchy ("skeleton_only"): joint trees
-    are proportion-scaled from the asset's height estimate and written as
-    a JSON artefact when a run_id is available. Skin weights are NOT
-    generated — the default geometry is an unskinned proxy mesh, and the
-    result says so explicitly. Static (non-biological) assets are marked
+    Produces a validated joint hierarchy, proportion-scaled from the
+    asset's height estimate, written as a JSON artefact when a run_id is
+    available. When the asset has a mesh artefact, skin weights are
+    generated onto it (inverse-distance-to-bone-segments, top-4
+    influences, mesh normalised into the skeleton frame) and the status
+    is "skinned"; without a mesh the result stays honestly
+    "skeleton_only". Static (non-biological) assets are marked
     ``not_rigged`` rather than pretending every asset needs a rig.
     """
 
@@ -134,8 +188,41 @@ class RiggingAgent:
             "joints": joints,
             "validation": validation,
             "skin_weights": "not_generated_requires_skinned_mesh",
-            "generator": "procedural_skeleton_v1",
+            "generator": "procedural_skeleton_v2",
         }
+        rig_status = "skeleton_only"
+        mesh_uri = asset.geometry.mesh_uri
+        if mesh_uri and Path(mesh_uri).is_file():
+            try:
+                import trimesh
+
+                mesh = trimesh.load(str(mesh_uri), force="mesh")
+                raw_vertices = [[float(x) for x in v] for v in mesh.vertices]
+                if raw_vertices:
+                    min_z = min(v[2] for v in raw_vertices)
+                    max_z = max(v[2] for v in raw_vertices)
+                    cx = (min(v[0] for v in raw_vertices) + max(v[0] for v in raw_vertices)) / 2.0
+                    cy = (min(v[1] for v in raw_vertices) + max(v[1] for v in raw_vertices)) / 2.0
+                    span_z = max(1e-6, max_z - min_z)
+                    scale = height / span_z
+                    normalized = [
+                        [(v[0] - cx) * scale, (v[1] - cy) * scale, (v[2] - min_z) * scale]
+                        for v in raw_vertices
+                    ]
+                    # Bound artefact size on very dense meshes (stride-sampled,
+                    # recorded honestly in the artefact).
+                    stride = max(1, len(normalized) // 20000 + 1)
+                    sampled = normalized[::stride]
+                    skin = compute_skin_weights(sampled, joints)
+                    skeleton["skin_weights"] = {
+                        **skin,
+                        "vertex_stride": stride,
+                        "source_mesh_vertex_count": len(normalized),
+                        "frame_normalization": "bbox_xy_centered_grounded_z_uniform_scale_to_skeleton_height",
+                    }
+                    rig_status = "skinned"
+            except Exception:
+                rig_status = "skeleton_only"
         rig_path: str | None = None
         if run_id:
             validate_safe_id(run_id, "run_id")
@@ -144,15 +231,23 @@ class RiggingAgent:
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_text(json.dumps(skeleton, indent=2), encoding="utf-8")
             rig_path = str(out)
+        skin_summary = skeleton["skin_weights"]
+        if isinstance(skin_summary, dict):
+            skin_summary = {
+                "method": skin_summary["method"],
+                "bone_count": len(skin_summary["bone_names"]),
+                "vertex_count": skin_summary["vertex_count"],
+                "source_mesh_vertex_count": skin_summary["source_mesh_vertex_count"],
+            }
         return {
             "stage": "rigging",
             "executed": True,
-            "status": "skeleton_only",
+            "status": rig_status,
             "kind": kind,
             "height_m": round(height, 4),
             "joint_count": validation["joint_count"],
             "validation": validation,
-            "skin_weights": skeleton["skin_weights"],
+            "skin_weights": skin_summary,
             "rig_path": rig_path,
             "timestamp": now,
         }

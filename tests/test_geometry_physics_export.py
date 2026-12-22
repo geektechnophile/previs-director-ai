@@ -109,4 +109,4 @@ def test_capability_report_matches_environment():
     by_id = {c["id"]: c for c in report["capabilities"]}
     assert by_id["proxy_geometry"]["status"] == ("implemented" if HAS_TRIMESH else "partial")
     assert by_id["animatic_mp4"]["status"] == ("implemented" if HAS_FFMPEG else "partial")
-    assert by_id["rigging"]["status"] == "partial"  # procedural skeletons for biological assets
+    assert by_id["rigging"]["status"] == "implemented"  # skeletons + skin weights onto available meshes

@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from previs.agents.domain.densities import lookup_sourced_density
 from previs.domain.models.asset import UniversalAsset
 
 # Nominal material densities in kg/m^3 for first-pass rigid-body estimation
@@ -22,8 +23,9 @@ class SimulationAgent:
     dynamics or deformation). Checks performed: watertight mass
     properties, tip-over angle + stability class, planar ground contact
     of the base, and degenerate-face detection. Density comes from a
-    sourced/measured density property when present, otherwise a
-    category estimate — and the report always states which.
+    sourced/measured property when present, else the bundled sourced
+    material table (domain/densities.py), else a labelled category
+    estimate — and the report always states which.
     """
 
     def _sourced_density(self, asset: UniversalAsset) -> float | None:
@@ -37,6 +39,17 @@ class SimulationAgent:
             if "density" in (prop.name or "").lower() and prop.provenance in ("measured", "sourced"):
                 if isinstance(prop.value, (int, float)) and float(prop.value) > 0:
                     return float(prop.value)
+        return None
+
+    def _table_density(self, asset: UniversalAsset) -> tuple[float, str] | None:
+        """Bundled sourced-table density by material name, then category."""
+        for material in asset.materials or []:
+            hit = lookup_sourced_density(material.physical_material or "")
+            if hit:
+                return hit[0], f"sourced_table:{hit[1]}"
+        hit = lookup_sourced_density(asset.identity.category or "")
+        if hit:
+            return hit[0], f"sourced_table:{hit[1]}"
         return None
 
     def _estimate_density(self, asset: UniversalAsset) -> float:
@@ -82,9 +95,16 @@ class SimulationAgent:
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
 
-        sourced = self._sourced_density(asset)
-        density = sourced if sourced is not None else self._estimate_density(asset)
-        density_source = "sourced_property" if sourced is not None else "category_estimate"
+        sourced_prop = self._sourced_density(asset)
+        table_hit = None if sourced_prop is not None else self._table_density(asset)
+        if sourced_prop is not None:
+            density = sourced_prop
+            density_source = "sourced_property"
+        elif table_hit is not None:
+            density, density_source = table_hit
+        else:
+            density = self._estimate_density(asset)
+            density_source = "category_estimate"
         mesh.density = density
         volume_m3 = float(mesh.volume)
         mass_kg = float(mesh.mass)

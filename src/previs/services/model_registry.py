@@ -72,7 +72,7 @@ class ModelCapabilityRegistry:
             available=True,
             endpoint="local://procedural_skeleton",
             cost_per_call_usd=0.0,
-            metadata={"mode": "procedural_skeleton_v1", "skin_weights": "not_generated_requires_skinned_mesh"},
+            metadata={"mode": "procedural_skeleton_v2", "skin_weights": "generated_when_mesh_present_inverse_distance_top4"},
         )
 
     def get(self, backend_id: str) -> BackendCapability | None:
