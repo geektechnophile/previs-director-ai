@@ -131,6 +131,11 @@ def build_capability_report(probe_live: bool = False) -> dict[str, Any]:
 
     image3d_url = bool(os.getenv("PREVIS_IMAGE3D_URL") or getattr(_settings, "image3d_url", ""))
     comfyui_configured = bool(os.getenv("COMFYUI_URL") or os.getenv("PREVIS_IMAGE_BACKEND"))
+    llm_configured = bool(os.getenv("OLLAMA_URL"))
+    vlm_enabled_flag = bool(getattr(_settings, "vlm_enabled", False))
+    _search_provider = (getattr(_settings, "evidence_search_provider", "") or "").strip().lower()
+    _searxng_url = os.getenv("EVIDENCE_SEARXNG_URL") or getattr(_settings, "evidence_searxng_url", "")
+    evidence_bundled = _search_provider == "searxng" and bool(_searxng_url)
 
     capabilities: list[Capability] = [
         Capability(
@@ -144,21 +149,31 @@ def build_capability_report(probe_live: bool = False) -> dict[str, Any]:
         Capability(
             "asset_extraction",
             "Asset extraction and entity resolution",
-            "partial",
-            "heuristic+optional_ollama_llm",
-            ("LLM extraction is optional; heuristic mode is intentionally conservative",),
-            ("tests/test_screenplay_and_assets.py",),
+            "implemented" if llm_configured else "partial",
+            "heuristic+ollama_llm",
+            (
+                (
+                    "LLM extraction runs in the default profile (bundled Ollama); deterministic heuristics merge and validate its output"
+                    if llm_configured
+                    else "LLM extraction is optional (set OLLAMA_URL); heuristic mode alone is intentionally conservative"
+                ),
+            ),
+            ("tests/test_screenplay_and_assets.py", "tests/test_phase_b_capabilities.py"),
         ),
         Capability(
             "evidence_resolution",
             "Reference evidence ingestion and conflict resolution",
-            "partial",
+            "implemented" if evidence_bundled else "partial",
             "upload_or_url_fetch+weighted_resolver",
             (
-                "Optional DuckDuckGo search provider (EVIDENCE_SEARCH_PROVIDER=duckduckgo) finds candidates only",
+                (
+                    "Self-hosted SearXNG search (bundled) finds candidates only; sources are human-reviewed before attach"
+                    if evidence_bundled
+                    else "Optional search providers (duckduckgo/searxng) find candidates only; sources are human-reviewed before attach"
+                ),
                 "No other search provider is bundled; sources are human-reviewed before attach",
             ),
-            ("tests/test_evidence_conflicts.py",),
+            ("tests/test_evidence_conflicts.py", "tests/test_phase_b_capabilities.py"),
         ),
         Capability(
             "camera_planning",
@@ -190,10 +205,16 @@ def build_capability_report(probe_live: bool = False) -> dict[str, Any]:
         Capability(
             "visual_critic",
             "Frame visual criticism",
-            "partial",
-            "pillow_checks+optional_ollama_vlm",
-            ("Semantic VLM criticism requires an enabled Ollama VLM profile",),
-            ("tests/test_camera_and_gates.py",),
+            "implemented" if vlm_enabled_flag else "partial",
+            "pillow_checks+ollama_vlm",
+            (
+                (
+                    "Semantic VLM criticism runs in the default profile (bundled Ollama VLM); Pillow technical checks always run and both must pass"
+                    if vlm_enabled_flag
+                    else "Semantic VLM criticism requires an enabled Ollama VLM profile (VLM_ENABLED=true)"
+                ),
+            ),
+            ("tests/test_camera_and_gates.py", "tests/test_phase_b_capabilities.py"),
         ),
         Capability(
             "proxy_geometry",

@@ -71,6 +71,9 @@ class Settings(BaseSettings):
     # Optional evidence web-search provider ("none" | "duckduckgo"). The
     # resolver itself never depends on a search provider being configured.
     evidence_search_provider: str = "none"
+    # Self-hosted SearXNG endpoint (bundled in docker-compose); used when
+    # evidence_search_provider == "searxng".
+    evidence_searxng_url: str = ""
     # Optional Kafka relay for the durable outbox (messaging/kafka_publisher).
     kafka_bootstrap_servers: str = ""
     animatic_fps: int = 12

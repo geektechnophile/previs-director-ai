@@ -15,6 +15,7 @@ pretending to search.
 from __future__ import annotations
 
 import html as _html
+import json
 import re
 import urllib.parse
 import urllib.request
@@ -79,15 +80,72 @@ class DuckDuckGoEvidenceSearch:
         return parse_duckduckgo_html(page, max_results=max_results)
 
 
-def get_evidence_search_provider(fetcher: Callable[[str], str] | None = None) -> DuckDuckGoEvidenceSearch:
+def parse_searxng_json(payload: str, max_results: int = 5) -> list[dict[str, str]]:
+    """Parse SearXNG JSON results into {title, url, snippet} dicts."""
+    try:
+        data = json.loads(payload or "{}")
+    except (TypeError, ValueError):
+        return []
+    results: list[dict[str, str]] = []
+    for item in (data.get("results") or [])[:max_results]:
+        if not isinstance(item, dict):
+            continue
+        results.append(
+            {
+                "title": _clean(str(item.get("title") or "")),
+                "url": str(item.get("url") or ""),
+                "snippet": _clean(str(item.get("content") or "")),
+            }
+        )
+    return results
+
+
+class SearxngEvidenceSearch:
+    """Self-hosted SearXNG JSON search provider (bundled in docker-compose).
+
+    No external account or network dependency beyond the local SearXNG
+    instance, which aggregates upstream engines on the deployment host.
+    """
+
+    name = "searxng"
+
+    def __init__(self, fetcher: Callable[[str], str] | None = None, base_url: str = ""):
+        import os
+
+        self._fetcher = fetcher or _default_fetcher
+        self.base_url = (
+            base_url
+            or os.getenv("EVIDENCE_SEARXNG_URL")
+            or getattr(settings, "evidence_searxng_url", "")
+            or "http://searxng:8080"
+        ).rstrip("/")
+
+    def search(self, query: str, max_results: int = 5) -> list[dict[str, str]]:
+        if not (query or "").strip():
+            raise EvidenceSearchUnavailable("empty search query")
+        url = f"{self.base_url}/search?{urllib.parse.urlencode({'q': query, 'format': 'json'})}"
+        try:
+            page = self._fetcher(url)
+        except Exception as exc:
+            raise EvidenceSearchUnavailable(f"evidence search request failed: {exc}") from exc
+        return parse_searxng_json(page, max_results=max_results)
+
+
+def get_evidence_search_provider(
+    fetcher: Callable[[str], str] | None = None,
+) -> DuckDuckGoEvidenceSearch | SearxngEvidenceSearch:
     provider = (getattr(settings, "evidence_search_provider", "none") or "none").strip().lower()
     if provider in ("", "none"):
         raise EvidenceSearchUnavailable(
-            "no evidence search provider configured (set EVIDENCE_SEARCH_PROVIDER=duckduckgo)"
+            "no evidence search provider configured (set EVIDENCE_SEARCH_PROVIDER=duckduckgo|searxng)"
         )
     if provider == "duckduckgo":
         return DuckDuckGoEvidenceSearch(fetcher=fetcher)
-    raise EvidenceSearchUnavailable(f"unknown evidence search provider: {provider!r} (supported: duckduckgo, none)")
+    if provider == "searxng":
+        return SearxngEvidenceSearch(fetcher=fetcher)
+    raise EvidenceSearchUnavailable(
+        f"unknown evidence search provider: {provider!r} (supported: duckduckgo, searxng, none)"
+    )
 
 
 def search_evidence(query: str, max_results: int = 5, fetcher: Callable[[str], str] | None = None) -> dict[str, Any]:

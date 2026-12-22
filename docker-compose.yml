@@ -12,6 +12,22 @@ services:
       OBJECT_VAULT_ADAPTER: ${OBJECT_VAULT_ADAPTER:-local}
       EVENT_BUS_BACKEND: ${EVENT_BUS_BACKEND:-memory}
       PREVIS_DATA_DIR: ${PREVIS_DATA_DIR:-/data/previs}
+      # Bundled local intelligence (Phase B): Ollama LLM/VLM + SearXNG.
+      # All consumers probe and fall back honestly when unreachable, so
+      # overriding any of these to "" restores the deterministic profile.
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:3b}
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434}
+      LLM_MODEL: ${LLM_MODEL:-qwen2.5:3b}
+      VLM_ENABLED: ${VLM_ENABLED:-true}
+      VLM_MODEL: ${VLM_MODEL:-moondream}
+      EVIDENCE_SEARCH_PROVIDER: ${EVIDENCE_SEARCH_PROVIDER:-searxng}
+      EVIDENCE_SEARXNG_URL: ${EVIDENCE_SEARXNG_URL:-http://searxng:8080}
+    depends_on:
+      ollama:
+        condition: service_healthy
+      searxng:
+        condition: service_started
     ports:
       - "${PREVIS_PORT:-8000}:8000"
     volumes:
@@ -24,5 +40,53 @@ services:
       start_period: 10s
     restart: unless-stopped
 
+  # Local LLM/VLM runtime for asset extraction, planner and the semantic
+  # visual critic. Models are pulled once by ollama-init into the volume.
+  ollama:
+    image: ollama/ollama:latest
+    container_name: previs-ollama
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    restart: unless-stopped
+
+  # One-shot model puller: qwen2.5:3b (extraction/planner) + moondream (VLM).
+  ollama-init:
+    image: ollama/ollama:latest
+    container_name: previs-ollama-init
+    depends_on:
+      ollama:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        until OLLAMA_HOST=http://ollama:11434 ollama list >/dev/null 2>&1; do sleep 2; done
+        for m in qwen2.5:3b moondream; do OLLAMA_HOST=http://ollama:11434 ollama pull $$m; done
+        echo "ollama-init: models ready"
+    restart: "no"
+
+  # Self-hosted metasearch for evidence discovery (candidates only;
+  # sources are human-reviewed before attach, HITL gate unchanged).
+  searxng:
+    image: searxng/searxng:latest
+    container_name: previs-searxng
+    environment:
+      SEARXNG_BASE_URL: http://searxng:8080/
+    volumes:
+      - ./deploy/searxng/settings.yml:/etc/searxng/settings.yml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    restart: unless-stopped
+
 volumes:
   previs_data:
+  ollama_data:
