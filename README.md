@@ -117,6 +117,17 @@ One canonical data root (`RuntimePaths`): `PREVIS_DATA_DIR` >
 profile (SQLite, memory bus, placeholder images, deterministic planner).
 See `.env.example` — no credentials are needed for the default profile.
 
+## Documentation
+
+Production documentation lives in [`docs/`](docs/README.md):
+
+- [`docs/HLD.md`](docs/HLD.md) — high-level design (architecture, components, data flow)
+- [`docs/LLD.md`](docs/LLD.md) — low-level design (modules, state models, control loop, adapters, API, config)
+- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — local (Docker Compose) and cloud deployment
+- [`docs/PRODUCTION_RUNBOOK.md`](docs/PRODUCTION_RUNBOOK.md) — SLOs, operations, backup/restore, incident playbooks
+- [`docs/SECURITY.md`](docs/SECURITY.md) — trust boundaries, controls, hardening checklist
+- [`docs/OBSERVABILITY.md`](docs/OBSERVABILITY.md) — signals, metrics, alerting, dashboards
+
 ## Accuracy / evaluation notes
 
 Fixture-based measurements (parser, extraction precision/recall, gate
