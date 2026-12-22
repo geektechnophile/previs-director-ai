@@ -88,7 +88,11 @@ services:
     environment:
       SEARXNG_BASE_URL: http://searxng:8080/
     volumes:
-      - ./deploy/searxng/settings.yml:/etc/searxng/settings.yml:ro
+      # Directory mount (not single-file): Docker Desktop/WSL2 caches
+      # file bind-mount sources at container creation, so a later
+      # `git pull` replacing settings.yml breaks `restart` with
+      # "no such file or directory" on mount.
+      - ./deploy/searxng:/etc/searxng:ro
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8080/healthz >/dev/null 2>&1 || exit 1"]
       interval: 10s
