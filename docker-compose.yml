@@ -100,12 +100,26 @@ services:
   # Kafka-compatible broker for the durable-outbox relay (single-node,
     # bundled in the shipped stack; SQLite outbox remains canonical).
   redpanda:
-    image: docker.redpanda.com/redpanda/redpanda:latest
+    # Vendor registry lives under the redpandadata namespace now (the old
+    # docker.redpanda.com/redpanda/redpanda path no longer resolves);
+    # image + start flags mirror Redpanda's official single-broker lab.
+    image: docker.redpanda.com/redpandadata/redpanda:v26.3.2
     container_name: previs-redpanda
-    command: >
-      redpanda start --overprovisioned --smp 1 --memory 512M --reserve-memory 0
-      --node-id 0 --kafka-addr internal://0.0.0.0:9092
-      --advertise-kafka-addr internal://redpanda:9092
+    command:
+      - redpanda
+      - start
+      - --mode
+      - dev-container
+      - --smp
+      - "1"
+      - --kafka-addr
+      - internal://0.0.0.0:9092
+      - --advertise-kafka-addr
+      - internal://redpanda:9092
+      - --rpc-addr
+      - redpanda:33145
+      - --advertise-rpc-addr
+      - redpanda:33145
     volumes:
       - redpanda_data:/var/lib/redpanda/data
     restart: unless-stopped
