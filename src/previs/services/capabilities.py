@@ -178,10 +178,13 @@ def build_capability_report(probe_live: bool = False) -> dict[str, Any]:
         Capability(
             "camera_planning",
             "Camera angle and continuity planning",
-            "partial",
-            "rule_based_shot_planner",
-            ("No physical set-layout solver; axis/framing rules operate on structured shot intent",),
-            ("tests/test_camera_and_gates.py",),
+            "implemented",
+            "rule_based_shot_planner+set_layout_solver",
+            (
+                "2D top-down set-layout solver places cameras from location dimensions (or labelled default plans), enforcing one camera side per scene (180-degree rule)",
+                "No occlusion raycasting against props; subject is placed at room centre (assumptions recorded per scene layout)",
+            ),
+            ("tests/test_camera_and_gates.py", "tests/test_phase_c_camera_solver.py"),
         ),
         Capability(
             "image_generation_placeholder",

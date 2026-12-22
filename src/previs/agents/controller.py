@@ -237,6 +237,59 @@ class DynamicToolExecutor:
                                 refs.append(asset_id)
                     shot.referenced_asset_ids = refs
                     shot_dicts.append(shot.model_dump(mode="json"))
+                # Set-layout solve: camera positions from the room plan
+                # (location dimensions from the bible when available).
+                _layout: dict[str, Any] = {}
+                try:
+                    import re as _re_loc
+
+                    from previs.agents.set_layout_solver import solve_scene_layout
+
+                    _loc_dims: tuple[float, float] | None = None
+                    if bible:
+                        _heading_tokens = set(_re_loc.findall(r"[a-z0-9]+", scene.heading.lower()))
+                        for _a in bible.assets:
+                            if _a.identity.domain != "environmental":
+                                continue
+                            _name_tokens = set(
+                                _re_loc.findall(r"[a-z0-9]+", _a.identity.canonical_name.lower())
+                            )
+                            if not (_heading_tokens & _name_tokens):
+                                continue
+                            _dims = _a.geometry.dimensions or {}
+
+                            def _dim_value(key: str, _dims=_dims):
+                                raw = _dims.get(key)
+                                if isinstance(raw, dict) and raw.get("value") is not None:
+                                    return float(raw["value"])
+                                if isinstance(raw, (int, float)):
+                                    return float(raw)
+                                return None
+
+                            _w, _d = _dim_value("width"), _dim_value("depth")
+                            if _w and _d:
+                                _loc_dims = (_w, _d)
+                            else:
+                                _scalar = _dim_value("bounding_size_estimate")
+                                if _scalar:
+                                    _loc_dims = (_scalar * 2.0, _scalar * 1.5)
+                            break
+                    _layout = solve_scene_layout(
+                        scene_id=scene.scene_id,
+                        heading=scene.heading,
+                        location_dims_m=_loc_dims,
+                        planned_shots=shot_dicts,
+                    )
+                    for _sd, _solved in zip(shot_dicts, _layout.get("shots") or []):
+                        _sd["camera_pos_m"] = _solved.get("camera_pos_m")
+                        _sd["set_layout_distance_m"] = _solved.get("distance_m")
+                        _sd["azimuth_deg"] = _solved.get("azimuth_deg", _sd.get("azimuth_deg"))
+                        _sd["camera_height_m"] = _solved.get("camera_height_m", _sd.get("camera_height_m"))
+                        if _solved.get("lens_widened_to_fit_room"):
+                            _sd["lens_mm"] = _solved.get("lens_mm", _sd.get("lens_mm"))
+                            _sd["set_layout_lens_widened"] = True
+                except Exception:
+                    _layout = {}
                 scene_doc = {
                     "scene_id": scene.scene_id,
                     "project_id": self.project_id,
@@ -245,6 +298,7 @@ class DynamicToolExecutor:
                     "planned_shots": shot_dicts,
                     "frames": frames,
                     "directives": scene.directives,
+                    "set_layout": _layout,
                     "source_start_line": scene.source_start_line,
                     "source_end_line": scene.source_end_line,
                 }
@@ -516,7 +570,7 @@ class DynamicToolExecutor:
 
             _camera_plan: dict[str, Any] = {}
             if _matched_shot:
-                for _ck in ("lens_mm", "camera_height_m", "azimuth_deg", "elevation_deg", "framing", "movement", "axis_id", "axis_deg", "screen_direction", "camera_cue"):
+                for _ck in ("lens_mm", "camera_height_m", "azimuth_deg", "elevation_deg", "framing", "movement", "axis_id", "axis_deg", "screen_direction", "camera_cue", "camera_pos_m", "set_layout_distance_m"):
                     if _matched_shot.get(_ck) is not None:
                         _camera_plan[_ck] = _matched_shot[_ck]
             if not _camera_plan:
