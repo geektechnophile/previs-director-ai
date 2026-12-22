@@ -5,10 +5,18 @@ Studio page. The page opens on a one-page **genie home**: an animated lamp
 appears on open, offering two one-word options — **Masters** (Master Sheet
 Generation) and **Storyboard** (Storyboard Generation) — each an icon orb
 with a description popup anchored at the bottom of the icon. Clicking an
-option reveals that section's block on the same page (no navigation); its
-options/steps appear one by one with staggered entrances, and generated
-cards cascade in one after another. Fully responsive for phone, iPad/tablet
-and laptop. Feature parity with the old page: Phase 1 Asset Bible (gates,
+option opens that section's enterprise workspace on the same page: a sticky
+topbar + destination navigation (**Inputs / Master sheets** for Masters;
+**Inputs / Images / Agent logs / Metrics / Inspector** for Storyboard,
+with live count badges) renders exactly one clean panel at a time instead
+of everything stacked on one long page. Inputs (run settings, screenplay,
+phase actions, adapter status) live in the Inputs destination; generated
+images, logs, metrics and the inspector are each dedicated panels with
+guided empty states ("Go to inputs") when no run has produced content yet,
+and the latest run status stays visible in a persistent status strip.
+Generated cards cascade in one after another. Fully responsive for phone,
+iPad/tablet and laptop. Feature parity with the old page: Phase 1 Asset
+Bible (gates,
 evidence/conflict display, regen/approve, waivers via API), Phase 2 agent
 (metrics, per-agent log tabs, storyboard frames with camera plans and
 shot regen/approve), adapter status chips, draggable CPU/GPU HUD, image
@@ -42,7 +50,9 @@ in a Node stage and copies the output into the package.
 
 - `src/api/client.ts` — typed fetch layer over the existing REST contracts
 - `src/components/` — GenieLamp (animated SVG lamp), GenieHome (one-word
-  orbs + description popups), ScriptDock (shared controls/screenplay dock),
+  orbs + description popups), SectionNav (sticky enterprise destination
+  tabs with count badges), PanelCard/EmptyState (standard panel shells),
+  ScriptDock (shared controls/screenplay dock),
   SysHud, ControlsBar, AdapterChips, AssetBiblePanel, MetricsBar,
   AgentLogsPanel, FramesGrid, StagesInspector, ImageHoverPreview
 - `src/App.tsx` — the three dynamic views (home → masters → storyboard) on

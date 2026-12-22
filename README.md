@@ -76,8 +76,10 @@ Run the API + Studio UI:
 
 The Studio opens on an animated genie-lamp home offering **Masters**
 (Master Sheet Generation) and **Storyboard** (Storyboard Generation)
-options; clicking one reveals its block on the same page, with steps
-appearing one by one — responsive for phone, tablet and laptop. See
+options; each opens an enterprise workspace on the same page with a sticky
+destination navigation (Inputs, created Images, Agent logs, Metrics,
+Inspector) showing one clean panel at a time — responsive for phone,
+tablet and laptop. See
 [`frontend/README.md`](frontend/README.md) for the UI design note.
 
 Docker (single service, FFmpeg included, `/healthz` healthcheck):

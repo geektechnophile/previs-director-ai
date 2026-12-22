@@ -71,5 +71,13 @@ def test_react_build_contains_feature_markers(client):
         "Storyboard",
         "Master Sheet Generation",
         "Storyboard Generation",
+        # Enterprise navigation shell: one clean panel at a time behind a
+        # sticky destination nav (Inputs / Images / Logs / Metrics / …).
+        "section-nav-inner",
+        "Run inputs",
+        "Adapter status",
+        "Agent logs",
+        "No storyboard images yet",
+        "Review master sheets",
     ):
         assert marker in js, f"React bundle missing legacy feature marker: {marker}"

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   ApiError,
@@ -22,6 +22,8 @@ import { GenieHome, type StudioView } from "./components/GenieHome";
 import { GenieLamp } from "./components/GenieLamp";
 import { ImageHoverPreview } from "./components/ImageHoverPreview";
 import { MetricsBar } from "./components/MetricsBar";
+import { EmptyState, PanelCard } from "./components/PanelCard";
+import { SectionNav, type SectionNavItem } from "./components/SectionNav";
 import { ScriptDock } from "./components/ScriptDock";
 import { StagesInspector } from "./components/StagesInspector";
 import { SysHud } from "./components/SysHud";
@@ -62,8 +64,19 @@ function detailOf(e: unknown, fallback: string): string {
  * order. All agent behaviour is unchanged — this is presentation only,
  * driven by the same REST contracts as before.
  */
+type MastersTab = "inputs" | "masters";
+type StoryboardTab = "inputs" | "images" | "logs" | "metrics" | "inspector";
+
+/**
+ * Enterprise section destinations. Each section renders exactly ONE panel
+ * at a time (selected via the sticky SectionNav), so pages stay clean —
+ * inputs, generated images, logs, metrics and the stage inspector are
+ * navigated to on demand instead of all being stacked on one long page.
+ */
 export default function App() {
   const [view, setView] = useState<StudioView>("home");
+  const [mastersTab, setMastersTab] = useState<MastersTab>("inputs");
+  const [storyboardTab, setStoryboardTab] = useState<StoryboardTab>("inputs");
   const [controls, setControls] = useState<Controls>({
     runId: "run_phase1_001",
     projectId: "proj_live",
@@ -83,7 +96,7 @@ export default function App() {
 
   useEffect(() => {
     window.scrollTo({ top: 0 });
-  }, [view]);
+  }, [view, mastersTab, storyboardTab]);
 
   const patchControls = useCallback((patch: Partial<Controls>) => {
     setControls((c) => ({ ...c, ...patch }));
@@ -153,11 +166,15 @@ export default function App() {
           generate_sheets: true,
         });
         setBible(data);
+        setMastersTab("masters");
         return `Phase 1 done: ${data.assets?.length || 0} master sheets ready for HITL approval.`;
       } catch (e) {
         if (e instanceof ApiError) {
           const d = e.data as AssetBible | null;
-          if (d && Array.isArray(d.assets)) setBible(d);
+          if (d && Array.isArray(d.assets)) {
+            setBible(d);
+            if (d.assets.length) setMastersTab("masters");
+          }
           return `Phase 1 FAILED (${e.status}): ${detailOf(e, "image backend unavailable")}. Make sure ComfyUI is running and COMFYUI_URL points at it, or choose the Placeholder backend.`;
         }
         throw e;
@@ -203,6 +220,7 @@ export default function App() {
 
   async function handleStartRun() {
     setStatusMsg("Phase 2: Running continuity storyboard loop...");
+    setStoryboardTab("logs");
     window.setTimeout(() => void refreshAll(), 300);
     try {
       const data = await runAgent(runId(), {
@@ -220,6 +238,7 @@ export default function App() {
         setStatusMsg(`Phase 2 stopped — image backend unavailable: ${errTxt}`);
       } else {
         setStatusMsg(`Phase 2 finished: ${data.final_status} (${data.steps_executed} steps)`);
+        setStoryboardTab("images");
       }
     } catch (e) {
       setStatusMsg(`Phase 2 FAILED: ${detailOf(e, "unknown error")}`);
@@ -277,6 +296,80 @@ export default function App() {
         : "badge";
   const history = agentState?.history || [];
   const bibleApproved = bible?.phase_status === "approved";
+  const assets = bible?.assets || [];
+  const mastersCount = assets.length;
+  const approvedCount = assets.filter(
+    (a) => (a.status || "").toLowerCase() === "approved",
+  ).length;
+  const hasMasters = mastersCount > 0;
+  const framesCount = useMemo(() => {
+    const ids = new Set<string>();
+    history.forEach((rec) => {
+      const out = rec?.tool_output;
+      if (out && out.frame_id && out.image_url) ids.add(out.frame_id);
+    });
+    return ids.size;
+  }, [history]);
+
+  const statusStrip = statusMsg ? (
+    <div className="status-strip" role="status">
+      <span className="status-dot" aria-hidden="true" />
+      <span>{statusMsg}</span>
+    </div>
+  ) : null;
+
+  const mastersNavItems: SectionNavItem[] = [
+    {
+      id: "inputs",
+      label: "Inputs",
+      icon: "⌨️",
+      hint: "Run settings, screenplay and adapter status",
+    },
+    {
+      id: "masters",
+      label: "Master sheets",
+      icon: "🖼️",
+      badge: hasMasters ? `${approvedCount}/${mastersCount}` : undefined,
+      hint:
+        "Generated master reference sheets with HITL approval gates" +
+        (hasMasters ? ` — ${approvedCount} of ${mastersCount} approved` : ""),
+    },
+  ];
+
+  const storyboardNavItems: SectionNavItem[] = [
+    {
+      id: "inputs",
+      label: "Inputs",
+      icon: "⌨️",
+      hint: "Run settings, screenplay and adapter status",
+    },
+    {
+      id: "images",
+      label: "Images",
+      icon: "🎞️",
+      badge: framesCount || undefined,
+      hint: "Generated storyboard frames (created images)",
+    },
+    {
+      id: "logs",
+      label: "Agent logs",
+      icon: "📋",
+      badge: history.length || undefined,
+      hint: "Per-agent execution log for the Phase 2 run",
+    },
+    {
+      id: "metrics",
+      label: "Metrics",
+      icon: "📊",
+      hint: "Run progress, budget and animatic readiness",
+    },
+    {
+      id: "inspector",
+      label: "Inspector",
+      icon: "🔍",
+      hint: "Per-stage outputs and evidence for the current run",
+    },
+  ];
 
   const scriptDock = (
     <ScriptDock
@@ -292,62 +385,134 @@ export default function App() {
     <>
       <SysHud />
       <ImageHoverPreview />
-      <header>
-        <h1>Previs Studio — Phase 1 Asset Bible (HITL) &amp; Phase 2 Continuity Agent</h1>
-        <span className="header-right">
-          {view !== "home" && (
+      <div className="top-stack">
+        <header className="topbar">
+          <span className="brand">
             <button
               type="button"
-              className="genie-mini"
+              className="genie-mini brand-lamp"
               onClick={() => setView("home")}
-              title="Back to the genie — choose a generation block"
+              title="Previs Genie — back to the start page"
               aria-label="Back to genie home"
             >
               <GenieLamp />
             </button>
-          )}
-          <span className={badgeClass}>{badgeText}</span>
-        </span>
-      </header>
+            <span className="brand-text">
+              <span className="brand-name">Previs Studio</span>
+              <span className="brand-sub">Director AI · HITL Pipeline</span>
+            </span>
+          </span>
+          <span className="header-right">
+            <span className={badgeClass}>{badgeText}</span>
+          </span>
+        </header>
+        {view === "masters" && (
+          <SectionNav
+            accent="masters"
+            ariaLabel="Masters destinations"
+            items={mastersNavItems}
+            value={mastersTab}
+            onChange={(id) => setMastersTab(id as MastersTab)}
+          />
+        )}
+        {view === "storyboard" && (
+          <SectionNav
+            accent="storyboard"
+            ariaLabel="Storyboard destinations"
+            items={storyboardNavItems}
+            value={storyboardTab}
+            onChange={(id) => setStoryboardTab(id as StoryboardTab)}
+          />
+        )}
+      </div>
 
       <div className="container">
-        <AdapterChips health={health} error={healthError} />
-
         {view === "home" && <GenieHome onSelect={setView} />}
 
         {view === "masters" && (
           <section className="genie-section">
-            <div className="section-head reveal-in">
-              <h2>🖼️ Masters — Master Sheet Generation</h2>
+            <div className="page-head reveal-in">
+              <div>
+                <div className="page-eyebrow">Previs Studio · Masters</div>
+                <h2 className="page-title">🖼️ Master Sheet Generation</h2>
+                <p className="page-sub">
+                  Extract assets from your screenplay, generate reference master sheets and
+                  approve them through the HITL gate — then continue to Storyboard.
+                </p>
+              </div>
               <button type="button" className="btn-secondary" onClick={() => setView("home")}>
-                ← Genie
+                ← Genie home
               </button>
             </div>
-            <div className="reveal-in" style={{ animationDelay: "80ms" }}>
-              {scriptDock}
-            </div>
-            <div className="btn-row reveal-in" style={{ animationDelay: "200ms" }}>
-              <button className="btn-phase1" onClick={() => void handleRunPhase1()}>
-                Phase 1: Extract &amp; Generate Master Sheets
-              </button>
-              <button className="btn-approve" onClick={() => void handleApproveAll()}>
-                Approve All Master Sheets
-              </button>
-              <span className="status-msg">{statusMsg}</span>
-            </div>
-            <div className="reveal-in" style={{ animationDelay: "320ms" }}>
-              <AssetBiblePanel
-                bible={bible}
-                onApprove={(id) => void handleApproveAsset(id)}
-                onRegen={(id, note) => void handleRegenAsset(id, note)}
-              />
-            </div>
-            {bibleApproved && (
-              <div className="ready-strip card-enter">
-                <span>✓ All master sheets approved — ready for Phase 2!</span>
-                <button type="button" className="btn-primary" onClick={() => setView("storyboard")}>
-                  🎞️ Storyboard →
-                </button>
+
+            {statusStrip}
+
+            {mastersTab === "inputs" && (
+              <div className="tab-body" role="tabpanel" id="spanel-inputs" aria-labelledby="stab-inputs">
+                <PanelCard
+                  icon="⌨️"
+                  title="Run inputs"
+                  description="Run & project IDs, image settings and the screenplay this generation will use."
+                >
+                  {scriptDock}
+                  <div className="panel-actions">
+                    <button className="btn-phase1" onClick={() => void handleRunPhase1()}>
+                      Phase 1: Extract &amp; Generate Master Sheets
+                    </button>
+                    <button className="btn-approve" onClick={() => void handleApproveAll()}>
+                      Approve All Master Sheets
+                    </button>
+                    <span className="spacer" />
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => setMastersTab("masters")}
+                    >
+                      Review master sheets →
+                    </button>
+                  </div>
+                </PanelCard>
+                <PanelCard
+                  icon="🔌"
+                  title="Adapter status"
+                  description="Live reachability of generation backends and tools (GET /health)."
+                >
+                  <AdapterChips health={health} error={healthError} />
+                </PanelCard>
+              </div>
+            )}
+
+            {mastersTab === "masters" && (
+              <div className="tab-body" role="tabpanel" id="spanel-masters" aria-labelledby="stab-masters">
+                {hasMasters ? (
+                  <>
+                    <AssetBiblePanel
+                      bible={bible}
+                      onApprove={(id) => void handleApproveAsset(id)}
+                      onRegen={(id, note) => void handleRegenAsset(id, note)}
+                    />
+                    {bibleApproved && (
+                      <div className="ready-strip card-enter">
+                        <span>✓ All master sheets approved — ready for Phase 2!</span>
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          onClick={() => setView("storyboard")}
+                        >
+                          🎞️ Storyboard →
+                        </button>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <EmptyState
+                    icon="🖼️"
+                    title="No master sheets yet"
+                    message="Nothing has been generated for this run. Go to Inputs, check the screenplay and image settings, then run Phase 1 — the generated master sheets will appear here for review and HITL approval."
+                    actionLabel="⌨️ Go to inputs"
+                    onAction={() => setMastersTab("inputs")}
+                  />
+                )}
               </div>
             )}
           </section>
@@ -355,43 +520,128 @@ export default function App() {
 
         {view === "storyboard" && (
           <section className="genie-section">
-            <div className="section-head reveal-in">
-              <h2>🎞️ Storyboard — Storyboard Generation</h2>
+            <div className="page-head reveal-in">
+              <div>
+                <div className="page-eyebrow">Previs Studio · Storyboard</div>
+                <h2 className="page-title">🎞️ Storyboard Generation</h2>
+                <p className="page-sub">
+                  Run the continuity agent, then navigate between the created images, agent
+                  logs, run metrics and per-stage inspector — one clean panel at a time.
+                </p>
+              </div>
               <button type="button" className="btn-secondary" onClick={() => setView("home")}>
-                ← Genie
+                ← Genie home
               </button>
             </div>
-            <div className="reveal-in" style={{ animationDelay: "80ms" }}>
-              {scriptDock}
-            </div>
-            <div className="btn-row reveal-in" style={{ animationDelay: "200ms" }}>
-              <button className="btn-primary" onClick={() => void handleStartRun()}>
-                Phase 2: Run Continuity Storyboard
-              </button>
-              <button className="btn-secondary" onClick={() => void refreshAll()}>
-                Refresh All
-              </button>
-              <button className="btn-danger" onClick={() => void handleResetRun()}>
-                Reset Phase 2 Run
-              </button>
-              <span className="status-msg">{statusMsg}</span>
-            </div>
-            <div className="reveal-in" style={{ animationDelay: "320ms" }}>
-              <MetricsBar state={agentState} />
-            </div>
-            <div className="reveal-in" style={{ animationDelay: "440ms" }}>
-              <AgentLogsPanel history={history} />
-            </div>
-            <div className="reveal-in" style={{ animationDelay: "560ms" }}>
-              <FramesGrid
-                history={history}
-                onRegenShot={(shotId, note) => void handleRegenShot(shotId, note)}
-                onApproveShot={(shotId) => void handleApproveShot(shotId)}
-              />
-            </div>
-            <div className="reveal-in" style={{ animationDelay: "680ms" }}>
-              <StagesInspector mainRunId={controls.runId} />
-            </div>
+
+            {statusStrip}
+
+            {storyboardTab === "inputs" && (
+              <div className="tab-body" role="tabpanel" id="spanel-inputs" aria-labelledby="stab-inputs">
+                <PanelCard
+                  icon="⌨️"
+                  title="Run inputs"
+                  description="Run & project IDs, step/budget limits, image settings and the screenplay."
+                >
+                  {scriptDock}
+                  <div className="panel-actions">
+                    <button className="btn-primary" onClick={() => void handleStartRun()}>
+                      Phase 2: Run Continuity Storyboard
+                    </button>
+                    <button className="btn-secondary" onClick={() => void refreshAll()}>
+                      Refresh All
+                    </button>
+                    <button className="btn-danger" onClick={() => void handleResetRun()}>
+                      Reset Phase 2 Run
+                    </button>
+                    <span className="spacer" />
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => setStoryboardTab("logs")}
+                    >
+                      View live logs →
+                    </button>
+                  </div>
+                </PanelCard>
+                <PanelCard
+                  icon="🔌"
+                  title="Adapter status"
+                  description="Live reachability of generation backends and tools (GET /health)."
+                >
+                  <AdapterChips health={health} error={healthError} />
+                </PanelCard>
+              </div>
+            )}
+
+            {storyboardTab === "images" && (
+              <div className="tab-body" role="tabpanel" id="spanel-images" aria-labelledby="stab-images">
+                <div className="tab-panel">
+                  {framesCount ? (
+                    <FramesGrid
+                      history={history}
+                      onRegenShot={(shotId, note) => void handleRegenShot(shotId, note)}
+                      onApproveShot={(shotId) => void handleApproveShot(shotId)}
+                    />
+                  ) : (
+                    <EmptyState
+                      icon="🎞️"
+                      title="No storyboard images yet"
+                      message="The created images will appear here once a Phase 2 run finishes rendering frames. Start the continuity agent from Inputs — live progress is shown under Agent logs."
+                      actionLabel="⌨️ Go to inputs"
+                      onAction={() => setStoryboardTab("inputs")}
+                    />
+                  )}
+                </div>
+              </div>
+            )}
+
+            {storyboardTab === "logs" && (
+              <div className="tab-body" role="tabpanel" id="spanel-logs" aria-labelledby="stab-logs">
+                <div className="tab-panel">
+                  {history.length ? (
+                    <AgentLogsPanel history={history} />
+                  ) : (
+                    <EmptyState
+                      icon="📋"
+                      title="No agent logs yet"
+                      message="Step-by-step agent activity will stream here while a Phase 2 run is executing. Start the run from Inputs and watch the continuity loop work."
+                      actionLabel="⌨️ Go to inputs"
+                      onAction={() => setStoryboardTab("inputs")}
+                    />
+                  )}
+                </div>
+              </div>
+            )}
+
+            {storyboardTab === "metrics" && (
+              <div className="tab-body" role="tabpanel" id="spanel-metrics" aria-labelledby="stab-metrics">
+                <PanelCard
+                  icon="📊"
+                  title="Run metrics"
+                  description="Continuity agent status, progress, budget spend and animatic readiness."
+                  actions={
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => setStoryboardTab("inspector")}
+                    >
+                      🔍 Stage inspector →
+                    </button>
+                  }
+                >
+                  <MetricsBar state={agentState} />
+                </PanelCard>
+              </div>
+            )}
+
+            {storyboardTab === "inspector" && (
+              <div className="tab-body" role="tabpanel" id="spanel-inspector" aria-labelledby="stab-inspector">
+                <div className="tab-panel">
+                  <StagesInspector mainRunId={controls.runId} />
+                </div>
+              </div>
+            )}
           </section>
         )}
       </div>
