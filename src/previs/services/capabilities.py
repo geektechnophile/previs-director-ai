@@ -237,13 +237,17 @@ def build_capability_report(probe_live: bool = False) -> dict[str, Any]:
         Capability(
             "image_to_3d",
             "Reconstructed image-to-3D geometry",
-            "partial" if image3d_url else "adapter_required",
-            "image3d_http",
+            "implemented" if (image3d_url or _triposr_available()) else "adapter_required",
+            "image3d_http / image3d_local_triposr",
             (
-                "No reconstruction model is bundled; configure PREVIS_IMAGE3D_URL",
-                "Falls back to labelled proxy_box when the service is unavailable",
+                (
+                    "Reconstruction runs via the bundled local TripoSR runtime (.[image3d] extra + TripoSR package) or the configured HTTP service; single-view results are approximate and scaled to asset extents"
+                    if (image3d_url or _triposr_available())
+                    else "Reconstruction requires the local TripoSR runtime (.[image3d] extra + TripoSR package) or an external TripoSR-class HTTP service (PREVIS_IMAGE3D_URL)"
+                ),
+                "Falls back to labelled proxy_box when reconstruction is unavailable",
             ),
-            ("tests/test_image3d_adapter.py", "tests/test_geometry_physics_export.py"),
+            ("tests/test_image3d_adapter.py", "tests/test_geometry_physics_export.py", "tests/test_phase_d_capabilities.py"),
         ),
         Capability(
             "cad_step",
@@ -494,3 +498,14 @@ def verify_claims(root: str | Path | None = None) -> dict[str, Any]:
         "capabilities": report,
         "metrics": {"count": len(metrics), "names": sorted(metrics)},
     }
+
+
+def _triposr_available() -> bool:
+    """True when the local TripoSR runtime imports cleanly (never raises).
+
+    Phase D2: reconstruction is bundled with the ``.[image3d]`` extra plus
+    the TripoSR package; probing is a real import test like CadQuery's, so
+    a pip-only install without torch correctly reports unavailable.
+    """
+
+    return _can_import("triposr") and _can_import("torch")

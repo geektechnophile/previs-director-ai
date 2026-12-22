@@ -28,6 +28,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY pyproject.toml README.md ./
 COPY src ./src
 RUN pip install --no-cache-dir --upgrade pip && \
+# Opt-in local image-to-3D runtime: `docker build --build-arg INSTALL_IMAGE3D=true .`
+ARG INSTALL_IMAGE3D=false
+RUN if [ "$INSTALL_IMAGE3D" = "true" ]; then \
+      pip install --no-cache-dir ".[image3d]" \
+      && pip install --no-cache-dir "git+https://github.com/VAST-AI-Research/TripoSR.git@main"; \
+    fi
     pip install --no-cache-dir ".[geometry,export]"
 
 COPY scripts ./scripts

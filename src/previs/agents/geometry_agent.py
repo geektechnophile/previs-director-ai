@@ -140,15 +140,28 @@ class GeometryAgent:
         from previs.model_adapters.image3d import (
             ImageTo3DHttpAdapter,
             ImageTo3DUnavailableError,
+            LocalTripoSRAdapter,
         )
 
-        attempt: dict[str, Any] = {"attempted": True, "configured": False}
-        adapter = ImageTo3DHttpAdapter()
-        attempt["configured"] = adapter.configured
-        attempt["base_url"] = adapter.base_url or None
-        if not adapter.configured:
+        attempt: dict[str, Any] = {"attempted": True, "configured": False, "adapter": None}
+        # Priority: local TripoSR (bundled runtime) -> HTTP service.
+        local = LocalTripoSRAdapter()
+        http_adapter = ImageTo3DHttpAdapter()
+        if local.configured:
+            adapter = local
+            attempt["configured"] = True
+            attempt["adapter"] = "image3d_local_triposr"
+        elif http_adapter.configured:
+            adapter = http_adapter
+            attempt["configured"] = True
+            attempt["adapter"] = "image3d_http"
+            attempt["base_url"] = http_adapter.base_url or None
+        else:
             attempt["attempted"] = False
-            attempt["reason"] = "image-to-3D service not configured (PREVIS_IMAGE3D_URL unset); proxy_box used"
+            attempt["reason"] = (
+                "image-to-3D not configured (TripoSR runtime absent and PREVIS_IMAGE3D_URL unset); "
+                "proxy_box used"
+            )
             return None, "proxy_box", "trimesh_procedural", attempt
         source = self._find_source_image(run_id, asset)
         attempt["source_image"] = str(source) if source else None
@@ -169,7 +182,7 @@ class GeometryAgent:
             if abs(factor - 1.0) > 1e-9:
                 loaded.apply_scale(factor)
             attempt.update({"ok": True, "scale_factor": round(float(factor), 6), "target_max_extent_m": target_max})
-            return loaded, "image_to_3d", "image3d_http", attempt
+            return loaded, "image_to_3d", attempt.get("adapter") or "image3d_http", attempt
         except ImageTo3DUnavailableError as exc:
             attempt["ok"] = False
             attempt["reason"] = f"image-to-3D unavailable ({exc}); proxy_box used"

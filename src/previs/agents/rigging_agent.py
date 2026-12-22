@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from previs.domain.models.asset import UniversalAsset
@@ -197,7 +197,9 @@ class RiggingAgent:
                 import trimesh
 
                 mesh = trimesh.load(str(mesh_uri), force="mesh")
-                raw_vertices = [[float(x) for x in v] for v in mesh.vertices]
+                raw_vertices = [
+                    [float(x) for x in v] for v in getattr(mesh, "vertices", [])
+                ]
                 if raw_vertices:
                     min_z = min(v[2] for v in raw_vertices)
                     max_z = max(v[2] for v in raw_vertices)

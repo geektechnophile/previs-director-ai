@@ -1,8 +1,13 @@
-"""HTTP client for an external image-to-3D reconstruction service.
+"""Image-to-3D reconstruction adapters (HTTP service + local TripoSR).
 
-The prototype does not bundle a reconstruction model. When an operator
-configures ``PREVIS_IMAGE3D_URL`` (or ``settings.image3d_url``), geometry
-generation delegates to that service under this explicit contract:
+Two execution paths, in priority order:
+
+1. **Local TripoSR** (:class:`LocalTripoSRAdapter`) — in-process
+   reconstruction when the TripoSR runtime is installed
+   (``pip install ".[image3d]"`` plus the TripoSR package itself).
+2. **HTTP service** — when an operator configures
+   ``PREVIS_IMAGE3D_URL`` (or ``settings.image3d_url``), geometry
+   generation delegates to that service under this explicit contract:
 
 - ``GET  {base}/health``                  -> 200 when ready
 - ``POST {base}/image-to-3d``             -> ``{"job_id": "..."}``
@@ -150,3 +155,76 @@ class ImageTo3DHttpAdapter:
                 except (urllib.error.URLError, TimeoutError, OSError) as exc:
                     raise ImageTo3DUnavailableError(f"GLB download failed: {exc}") from exc
         raise ImageTo3DUnavailableError(f"image-to-3D job {job_id} timed out after {self.timeout_s:.0f}s")
+
+
+def _triposr_available() -> bool:
+    """True when the TripoSR runtime imports cleanly (never raises)."""
+
+    try:
+        import torch  # noqa: F401
+        import triposr  # noqa: F401
+
+        return True
+    except Exception:
+        return False
+
+
+class LocalTripoSRAdapter:
+    """In-process image-to-3D via TripoSR (Stability AI single-image LRM).
+
+    Bundled with the ``image3d`` extra; model weights download lazily on
+    first use. The renderer is injectable so tests can exercise the glue
+    without torch. Reconstruction is single-view and therefore
+    approximate — the mesh is scaled to the asset's target extents by the
+    caller, exactly like the HTTP path.
+    """
+
+    adapter_name = "image3d_local_triposr"
+
+    def __init__(self, renderer=None, device: str | None = None) -> None:
+        self._renderer = renderer
+        self._device = device
+        self._model = None
+
+    @property
+    def configured(self) -> bool:
+        return self._renderer is not None or _triposr_available()
+
+    def _load_model(self):
+        if self._model is None:
+            import torch
+            from triposr.model import TripoSR  # type: ignore
+
+            device = self._device or ("cuda" if torch.cuda.is_available() else "cpu")
+            model = TripoSR.from_pretrained("stabilityai/TripoSR", trust_remote_code=True)
+            self._model = model.to(device).eval()
+            self._device = device
+        return self._model
+
+    def _default_renderer(self, image_path: Path, scale_m: float) -> bytes:
+        import io as _io
+
+        import torch
+        from PIL import Image
+        from triposr.utils import remove_background, resize_foreground
+
+        model = self._load_model()
+        image = Image.open(image_path).convert("RGB")
+        image = remove_background(image)
+        image = resize_foreground(image, 0.85)
+        with torch.no_grad():
+            scene_codes = model.encode_multiview(image)
+            meshes = model.extract_mesh(scene_codes)
+        # First mesh if multiple; export GLB bytes.
+        mesh = meshes[0] if isinstance(meshes, (list, tuple)) else meshes
+        buf = _io.BytesIO()
+        mesh.export(buf, file_type="glb")
+        return buf.getvalue()
+
+    def generate_glb_bytes(self, image_path: Path, scale_m: float) -> bytes:
+        if not self.configured:
+            raise ImageTo3DUnavailableError(
+                "TripoSR runtime not installed (pip install '.[image3d]' + TripoSR package)"
+            )
+        renderer = self._renderer or self._default_renderer
+        return renderer(Path(image_path), float(scale_m))

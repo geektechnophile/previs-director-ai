@@ -35,6 +35,7 @@ geometry = [
     "numpy>=1.26",
 ]
 # Playable MP4 animatic encoding when no system ffmpeg is present.
+image3d = ["torch>=2.1"]
 export = [
     "imageio-ffmpeg>=0.5.0",
 ]

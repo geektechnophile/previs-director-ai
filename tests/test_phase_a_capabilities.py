@@ -29,6 +29,7 @@ from previs.domain.models.asset import (
 )
 from previs.services.capabilities import build_capability_report
 
+
 def _cadquery_importable() -> bool:
     try:
         import cadquery  # noqa: F401
