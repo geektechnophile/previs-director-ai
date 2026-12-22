@@ -74,6 +74,29 @@ synthetic — they are regression budgets, not generalisation estimates.
 - **Merge/split corpus correctness**: merge/split are exercised via API
   contract tests; the corpus metric covers the single-alias case only.
 
+## Bundled-profile capability coverage (roadmap phases A-D)
+
+Every capability status is a live, probe-based claim (see
+`src/previs/services/capabilities.py`); statuses below describe the
+shipped docker-compose stack, while a bare `pip install .` environment
+honestly reports a lower profile (services unreachable, native libs
+absent). Covered by tests in this repo:
+
+- **A** — CadQuery STEP in the default profile (`libgl1`/`libegl1` in the
+  image); sourced density table with token-phrase matching; real
+  inverse-distance skin weights (`tests/test_phase_a_capabilities.py`).
+- **B** — Ollama LLM extraction + `moondream` VLM critic, SearXNG
+  evidence provider; deterministic fallbacks preserved
+  (`tests/test_phase_b_capabilities.py`).
+- **C** — 2D set-layout camera solver (one camera side per scene,
+  room-clamped positions, lens widening when a wide shot cannot fit)
+  (`tests/test_phase_c_camera_solver.py`).
+- **D1** — ComfyUI bundled under the compose `gpu` profile (status
+  follows `COMFYUI_URL`); **D2** — local TripoSR adapter (in-process,
+  renderer-injectable) with HTTP-service and proxy-box fallbacks;
+  **D3** — Kafka relay to the bundled Redpanda broker
+  (`tests/test_phase_d_capabilities.py`).
+
 ## Failure-injection coverage
 
 - Unknown tool / missing required tool arguments → fail-closed validation errors.

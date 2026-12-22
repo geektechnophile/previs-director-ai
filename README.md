@@ -88,6 +88,19 @@ Docker (single service, FFmpeg included, `/healthz` healthcheck):
 docker compose up --build
 ```
 
+The compose stack bundles the full capability profile: Ollama
+(`qwen2.5:3b` + `moondream` VLM), SearXNG evidence search, and Redpanda
+(Kafka-compatible outbox relay) start by default; ComfyUI image
+generation runs under the GPU profile (`docker compose --profile gpu up`,
+put a checkpoint in the `comfyui_models` volume). Local TripoSR
+image-to-3D is opt-in at image build time
+(`docker build --build-arg INSTALL_IMAGE3D=true .`). Every consumer
+probes its service and falls back to a labelled deterministic path when
+it is unreachable, so the bare `pip install .` profile also works —
+capability statuses in `src/previs/services/capabilities.py` report the
+live profile honestly per environment (17/17 implemented in the bundled
+stack; see `docs/evaluation.md`).
+
 ## Common commands
 
 ```bash
