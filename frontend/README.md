@@ -52,7 +52,9 @@ in a Node stage and copies the output into the package.
 - `src/components/` — GenieLamp (animated SVG lamp), GenieHome (one-word
   orbs + description popups), SectionNav (sticky enterprise destination
   tabs with count badges), PanelCard/EmptyState (standard panel shells),
-  ScriptDock (shared controls/screenplay dock),
+  ScriptDock (shared controls/screenplay dock), ImageStylePicker
+  (Finish × Medium × Color axes → canonical style key, incl. Arcane),
+  GalleryPager (smooth pagination for the image galleries),
   SysHud, ControlsBar, AdapterChips, AssetBiblePanel, MetricsBar,
   AgentLogsPanel, FramesGrid, StagesInspector, ImageHoverPreview
 - `src/App.tsx` — the three dynamic views (home → masters → storyboard) on

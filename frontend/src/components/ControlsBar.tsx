@@ -1,14 +1,20 @@
-import { IMAGE_BACKENDS, IMAGE_STYLES, MODELS } from "../constants";
+import { IMAGE_BACKENDS, MODELS } from "../constants";
 import type { Controls } from "../types";
+import { ImageStylePicker } from "./ImageStylePicker";
 
 interface Props {
   controls: Controls;
   onChange: (patch: Partial<Controls>) => void;
 }
 
-/** Run/project/budget/style/model/backend controls row (legacy parity). */
+/**
+ * Run/project/budget/model/backend controls grid, followed by the
+ * three-axis image-type picker (Finish × Medium × Color) which resolves
+ * to the canonical backend style key sent as `image_style`.
+ */
 export function ControlsBar({ controls, onChange }: Props) {
   return (
+    <>
     <div className="controls">
       <input
         aria-label="Run ID"
@@ -37,17 +43,6 @@ export function ControlsBar({ controls, onChange }: Props) {
         placeholder="Budget USD"
         onChange={(e) => onChange({ maxBudget: Number(e.target.value) })}
       />
-      <select
-        aria-label="Image style"
-        value={controls.imageStyle}
-        onChange={(e) => onChange({ imageStyle: e.target.value })}
-      >
-        {IMAGE_STYLES.map((s) => (
-          <option key={s.value} value={s.value}>
-            {s.label}
-          </option>
-        ))}
-      </select>
       <select
         aria-label="Model"
         value={controls.modelName}
@@ -80,5 +75,10 @@ export function ControlsBar({ controls, onChange }: Props) {
         Live Auto-Poll (1.5s)
       </label>
     </div>
+    <ImageStylePicker
+      value={controls.imageStyle}
+      onChange={(imageStyle) => onChange({ imageStyle })}
+    />
+    </>
   );
 }

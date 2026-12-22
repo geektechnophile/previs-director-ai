@@ -205,7 +205,11 @@ class DynamicToolExecutor:
             await asyncio.to_thread(ensure_assets_extracted, self.run_id, self.project_id, script, style)
             gate_summary = summarize_asset_gates(self.run_id) or {}
 
-            parsed_scenes = self.parser.parse(script, default_frame_count=int(arguments.get("default_frame_count") or 2))
+            parsed_scenes = self.parser.parse(
+                script,
+                default_frame_count=int(arguments.get("default_frame_count") or 2),
+                image_style=style,
+            )
 
             # Link shots to asset IDs by name/alias mention (item 10).
             from previs.agents.asset_bible import load_bible
@@ -339,6 +343,7 @@ class DynamicToolExecutor:
                 DEFAULT_IMAGE_STYLE,
                 LEGACY_ALIASES,
                 apply_image_style,
+                strip_known_style_positives,
             )
 
             resolved_style = LEGACY_ALIASES.get(style_key or "", style_key or DEFAULT_IMAGE_STYLE)
@@ -409,7 +414,12 @@ class DynamicToolExecutor:
             if resolved_style in {"sketch_line_drawing", "clay_3d"}:
                 for _bad in ("photorealistic", "realistic", "cinematic photo", "35mm", "DSLR", "photograph", "cinematic"):
                     base_p = _re.sub(rf"\b{_re.escape(_bad)}\b", "", base_p, flags=_re.IGNORECASE)
-            full_prompt, neg_prompt = apply_image_style(base_p.strip(), resolved_style)
+            # The render-time style is authoritative: strip any style
+            # block baked into the compiled prompt at parse time so a
+            # changed selection restyles instead of stacking conflicts.
+            full_prompt, neg_prompt = apply_image_style(
+                strip_known_style_positives(base_p.strip()), resolved_style
+            )
 
             scene_doc = await store.get_record(namespace=vault_ns, record_id=scene_id) or {
                 "scene_id": scene_id,

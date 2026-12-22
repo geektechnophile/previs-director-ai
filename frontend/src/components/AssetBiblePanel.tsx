@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { formatDuration } from "../hooks/usePolling";
 import type { Asset, AssetBible } from "../types";
+import { GalleryPager } from "./GalleryPager";
 
 interface Props {
   bible: AssetBible | null;
@@ -149,6 +150,25 @@ function AssetCard({
  * per-asset note/regen/approve actions. Ported from the legacy renderAssets.
  */
 export function AssetBiblePanel({ bible, onApprove, onRegen }: Props) {
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(8);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+
+  const renderedAll: Asset[] = (bible?.assets || []).filter(isRendered);
+  const totalPages = Math.max(1, Math.ceil(renderedAll.length / pageSize));
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
+  // A new bible (new run or fresh extraction) starts back at page 1.
+  useEffect(() => {
+    setPage(1);
+  }, [bible?.run_id, bible?.assets?.length]);
+
+  function goToPage(next: number) {
+    setPage(Math.min(Math.max(1, next), totalPages));
+    wrapRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
   if (!bible || !bible.assets || !bible.assets.length) {
     return (
       <div className="phase-box">
@@ -177,26 +197,40 @@ export function AssetBiblePanel({ bible, onApprove, onRegen }: Props) {
     (approved ? "Approved (Phase 2 Ready)" : "Awaiting HITL Approval") +
     (totalMs > 0 ? ` · Total: ${formatDuration(totalMs)}` : "");
 
-  const rendered = bible.assets.filter(isRendered);
+  const rendered = renderedAll.slice((page - 1) * pageSize, page * pageSize);
 
   return (
-    <div className="phase-box">
+    <div className="phase-box gallery-wrap" ref={wrapRef}>
       <div className="phase-header">
         <h2>Phase 1: Master Reference Sheets &amp; HITL Approval Gate</h2>
         <span className={`badge ${approved ? "live" : "warn"}`}>{badgeText}</span>
       </div>
-      {rendered.length ? (
-        <div className="assets-grid">
-          {rendered.map((a, i) => (
-            <AssetCard
-              key={a.identity?.asset_id}
-              asset={a}
-              onApprove={onApprove}
-              onRegen={onRegen}
-              enterDelayMs={i * 90}
-            />
-          ))}
-        </div>
+      {renderedAll.length ? (
+        <>
+          <div className="assets-grid" key={`${page}-${pageSize}`}>
+            {rendered.map((a, i) => (
+              <AssetCard
+                key={a.identity?.asset_id}
+                asset={a}
+                onApprove={onApprove}
+                onRegen={onRegen}
+                enterDelayMs={i * 70}
+              />
+            ))}
+          </div>
+          <GalleryPager
+            page={page}
+            totalPages={totalPages}
+            totalItems={renderedAll.length}
+            pageSize={pageSize}
+            itemLabel="master sheets"
+            onPage={goToPage}
+            onPageSize={(size) => {
+              setPageSize(size);
+              setPage(1);
+            }}
+          />
+        </>
       ) : (
         <div className="assets-grid">
           <div className="muted-note">

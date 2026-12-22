@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { StepRecord, ToolOutput } from "../types";
+import { GalleryPager } from "./GalleryPager";
 
 interface Props {
   history: StepRecord[];
@@ -96,6 +97,10 @@ function FrameCard({
  * but its frame cards never rendered the buttons).
  */
 export function FramesGrid({ history, onRegenShot, onApproveShot }: Props) {
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(8);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+
   const frames = useMemo(() => {
     const byFrame: Record<string, ToolOutput> = {};
     (history || []).forEach((s) => {
@@ -105,26 +110,52 @@ export function FramesGrid({ history, onRegenShot, onApproveShot }: Props) {
     return Object.values(byFrame);
   }, [history]);
 
+  const totalPages = Math.max(1, Math.ceil(frames.length / pageSize));
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
+
+  function goToPage(next: number) {
+    setPage(Math.min(Math.max(1, next), totalPages));
+    wrapRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  const pageFrames = frames.slice((page - 1) * pageSize, page * pageSize);
+
   return (
-    <>
+    <div ref={wrapRef} className="gallery-wrap">
       <div className="section-title">Phase 2: Generated Storyboard Frames</div>
       {frames.length ? (
-        <div className="frames-grid">
-          {frames.map((f, i) => (
-            <FrameCard
-              key={f.frame_id}
-              frame={f}
-              onRegenShot={onRegenShot}
-              onApproveShot={onApproveShot}
-              enterDelayMs={i * 90}
-            />
-          ))}
-        </div>
+        <>
+          <div className="frames-grid" key={`${page}-${pageSize}`}>
+            {pageFrames.map((f, i) => (
+              <FrameCard
+                key={f.frame_id}
+                frame={f}
+                onRegenShot={onRegenShot}
+                onApproveShot={onApproveShot}
+                enterDelayMs={i * 70}
+              />
+            ))}
+          </div>
+          <GalleryPager
+            page={page}
+            totalPages={totalPages}
+            totalItems={frames.length}
+            pageSize={pageSize}
+            itemLabel="frames"
+            onPage={goToPage}
+            onPageSize={(size) => {
+              setPageSize(size);
+              setPage(1);
+            }}
+          />
+        </>
       ) : (
         <div className="frames-grid">
           <div className="muted-note">No Phase 2 frames generated yet.</div>
         </div>
       )}
-    </>
+    </div>
   );
 }

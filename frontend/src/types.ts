@@ -58,6 +58,7 @@ export interface Asset {
 }
 
 export interface AssetBible {
+  run_id?: string;
   assets?: Asset[];
   phase_status?: string;
   waivers?: Record<string, unknown>[];

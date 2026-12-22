@@ -79,5 +79,12 @@ def test_react_build_contains_feature_markers(client):
         "Agent logs",
         "No storyboard images yet",
         "Review master sheets",
+        # Three-axis image-type picker (Finish × Medium × Color) + Arcane.
+        "style-picker",
+        "Arcane Painted · Color",
+        "hand-painted 2D brushstrokes",
+        # Smooth gallery pagination.
+        "gallery-pager",
+        "Per page",
     ):
         assert marker in js, f"React bundle missing legacy feature marker: {marker}"

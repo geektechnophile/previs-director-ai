@@ -71,9 +71,14 @@ class AssetExtractorAgent:
 
 
 def _compile_asset_prompt(asset: UniversalAsset, image_style: str) -> str:
+    from previs.agents.image_styles import resolve_image_style_key
     from previs.agents.workers import IMAGE_STYLE_PROMPTS
 
-    style_desc = IMAGE_STYLE_PROMPTS.get(image_style, IMAGE_STYLE_PROMPTS["storyboard"])
+    resolved_style = resolve_image_style_key(image_style)
+    style_desc = IMAGE_STYLE_PROMPTS.get(
+        resolved_style,
+        IMAGE_STYLE_PROMPTS.get(image_style, IMAGE_STYLE_PROMPTS["storyboard"]),
+    )
     is_prop = asset.identity.category in ("prop_or_object", "prop_non_living", "prop_living")
     tag = "[ASSET_PROP] " if is_prop else ""
     tweak = f", {asset.reviewer_note}" if asset.reviewer_note else ""

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from previs.agents.image_styles import (
     DEFAULT_IMAGE_STYLE,
+    IMAGE_STYLE_PRESETS,
     LEGACY_ALIASES,
     apply_image_style,
 )
@@ -72,6 +73,9 @@ IMAGE_STYLE_PROMPTS: dict[str, str] = {
     ),
 }
 
+for _canonical_key, _preset in IMAGE_STYLE_PRESETS.items():
+    IMAGE_STYLE_PROMPTS.setdefault(_canonical_key, _preset["positive"])
+
 IMAGE_NEGATIVE_PROMPTS: dict[str, str] = {
     "storyboard": (
         "multiple panels, comic grid, split screen, 2x2 grid, comic strip, border, frame border, "
@@ -87,6 +91,9 @@ IMAGE_NEGATIVE_PROMPTS: dict[str, str] = {
         "deformed face, deformed hands, extra limbs, lowres, childish cartoon, anime chibi, watermark"
     ),
 }
+
+for _canonical_key, _preset in IMAGE_STYLE_PRESETS.items():
+    IMAGE_NEGATIVE_PROMPTS.setdefault(_canonical_key, _preset["negative"])
 
 SLUGLINE_RE = re.compile(
     r"^(INT\.|EXT\.|INT\./EXT\.|EXT\./INT\.|I/E\.)\s+.+"
@@ -261,7 +268,12 @@ class ScreenplayParserWorker:
     extraction and audits can cite the screenplay.
     """
 
-    def parse(self, screenplay_text: str, default_frame_count: int = 2) -> list[ParsedScene]:
+    def parse(
+        self,
+        screenplay_text: str,
+        default_frame_count: int = 2,
+        image_style: str | None = None,
+    ) -> list[ParsedScene]:
         raw_lines = [line.rstrip() for line in (screenplay_text or "").splitlines()]
         # Keep blank lines: in Fountain a blank line terminates dialogue and
         # usually separates action paragraphs/shots.
@@ -319,6 +331,7 @@ class ScreenplayParserWorker:
                     action_text=action_text,
                     scene_id=current_scene_id,
                     shot_id=shot_id,
+                    image_style=image_style,
                 )
                 cue_text = cue_match.group(1) if cue_match else ""
                 shots.append(
@@ -490,6 +503,7 @@ class ScreenplayParserWorker:
                                 action_text="Establishing shot.",
                                 scene_id="SC_001",
                                 shot_id="SH_001",
+                                image_style=image_style,
                             ),
                         )
                     ],
